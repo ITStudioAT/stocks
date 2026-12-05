@@ -33,6 +33,72 @@ function markers(element) {
     return element.findAll('.data-source-marker').map((marker) => marker.text());
 }
 
+describe('depot position history', () => {
+    it.each([
+        [1440, '.desktop-depot-stocks-table'],
+        [390, '.mobile-depot-stocks'],
+    ])('expands, loads older dates and collapses the position at width %i', async (width, selector) => {
+        const path = '/admin/active-depot/1/holdings/1/history';
+        const prices = Array.from({ length: 22 }, (_, index) => ({
+            trading_date: '2026-11-' + String(23 - index).padStart(2, '0'),
+            close: '109.00',
+            change_percent: index === 0 ? 2 : null,
+            source_markers: ['EODHD'],
+        }));
+        await renderPage('/admin/menu/depot/overview', width, (response, requestPath) => (
+            requestPath === path ? { started_on: '2026-11-02', currency: 'EUR', prices } : response
+        ));
+        const region = wrapper.get(selector);
+        const row = region.get('.depot-holding-summary');
+        const toggle = row.get('button.depot-holding-history-toggle');
+
+        expect(toggle.attributes('aria-expanded')).toBe('false');
+        expect(fetch).not.toHaveBeenCalledWith(path, expect.anything());
+        await row.trigger('click');
+        expect(toggle.attributes('aria-expanded')).toBe('true');
+        await flushPromises();
+
+        const details = region.get('.depot-holding-history');
+        expect(details.attributes('id')).toBe(toggle.attributes('aria-controls'));
+        expect(details.get('h3').text()).toMatch(/Tageswerte\s+seit 02\.11\.2026/);
+        expect(details.text()).toContain('109.00 EUR');
+        expect(details.text()).toContain('+2.00%');
+        expect(details.findAll('.depot-holding-history-prices tbody tr')).toHaveLength(20);
+        await details.get('button').trigger('click');
+        expect(details.findAll('.depot-holding-history-prices tbody tr')).toHaveLength(22);
+        expect(fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(1);
+
+        await toggle.trigger('click');
+        expect(toggle.attributes('aria-expanded')).toBe('false');
+        expect(region.find('.depot-holding-history').exists()).toBe(false);
+
+        await row.get('[aria-label="Buy stock"]').trigger('click');
+        expect(toggle.attributes('aria-expanded')).toBe('false');
+    });
+
+    it('can retry a failed history request and shows when no courses are stored', async () => {
+        let requests = 0;
+        await renderPage('/admin/menu/depot/overview', 1440, (response, path) => {
+            if (path !== '/admin/active-depot/1/holdings/1/history') {
+                return response;
+            }
+            if (requests++ === 0) {
+                throw new Error('Temporary error');
+            }
+
+            return { started_on: '2026-11-02', currency: 'EUR', prices: [] };
+        });
+        const table = wrapper.get('.desktop-depot-stocks-table');
+        await table.get('.depot-holding-history-toggle').trigger('click');
+        await flushPromises();
+        const details = table.get('.depot-holding-history');
+        expect(details.get('[role="alert"]').text()).toContain('konnten nicht geladen werden');
+        await details.get('button').trigger('click');
+        await flushPromises();
+        expect(details.text()).toContain('keine Schlusskurse gespeichert');
+    });
+});
+
 describe('visible market data provenance across navigation', () => {
     it.each([1440, 390])('restores the cashflow-adjusted curve and shows actual account balances separately at width %i', async (width) => {
         await renderPage('/admin/menu/depot/overview', width, (response, path) => {

@@ -1,3 +1,9 @@
+## 2.0.5
+
+### Depot
+
+- Depotpositionen lassen sich aufklappen. Die Tageshistorie zeigt gespeicherte Schlusskurse und die Kursänderung zum vorherigen Handelstag ab dem Kauf des noch gehaltenen Bestands.
+
 ## 2.0.4
 
 ### Data

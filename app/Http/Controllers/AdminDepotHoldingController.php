@@ -13,6 +13,7 @@ use App\Models\StockPrice;
 use App\Models\StockRealtimePrice;
 use App\Models\User;
 use App\Services\ChartDataRefresh;
+use App\Services\DepotHoldingHistory;
 use App\Services\DepotHoldingPriceRefreshProgress;
 use App\Services\DepotTransactionBooker;
 use App\Services\EndOfDayDataUpdateScheduler;
@@ -70,6 +71,13 @@ class AdminDepotHoldingController extends Controller
         private StockHoldingPriceReadBatch $priceReadBatch,
         private ChartDataRefresh $chartIntradayRefresh,
     ) {}
+
+    public function history(Depot $depot, StockHolding $holding, DepotHoldingHistory $history): JsonResponse
+    {
+        abort_unless($this->activeDepot()?->is($depot), 404);
+
+        return response()->json($history->payload($depot, $holding), headers: ['Cache-Control' => 'private, no-store']);
+    }
 
     public function index(Request $request): JsonResponse
     {

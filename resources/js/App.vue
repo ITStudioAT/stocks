@@ -9,6 +9,7 @@ import { useUserStore } from './stores/users';
 import { formatAdaptiveNumber, formatPriceValue, hasPriceValue } from './utils/numberFormatters';
 import HoldingPriceReload from './HoldingPriceReload.vue';
 import AnalysisPriceHistory from './AnalysisPriceHistory.vue';
+import DepotHoldingHistory from './DepotHoldingHistory.vue';
 import InstrumentSearchSource from './InstrumentSearchSource.vue';
 import DataSourceMarkers from './DataSourceMarkers.vue';
 import PerformanceConsistency from './PerformanceConsistency.vue';
@@ -144,6 +145,8 @@ const infoTablesError = ref('');
 const infoTableSearch = ref('');
 const activeInfoSubsection = ref('eodhd');
 const activeDepotSubsection = ref('overview');
+const expandedDepotHoldingId = ref(null);
+const depotHoldingHistory = ref(null);
 const activeDepotStocksSubsection = ref('actual-year');
 const expandedDataIntradayDays = ref({});
 const profileLastName = ref('');
@@ -1413,6 +1416,54 @@ async function loadDashboardVersions() {
         dashboardVersionsError.value = error.message;
     } finally {
         dashboardVersionsLoading.value = false;
+    }
+}
+
+watch([activeSection, activeDepotSubsection, () => activeDepot.value?.id], closeDepotHoldingHistory);
+
+function closeDepotHoldingHistory() {
+    expandedDepotHoldingId.value = null;
+    depotHoldingHistory.value = null;
+}
+
+function toggleDepotHoldingHistory(holding) {
+    if (expandedDepotHoldingId.value === holding.id) {
+        closeDepotHoldingHistory();
+
+        return;
+    }
+
+    expandedDepotHoldingId.value = holding.id;
+    loadDepotHoldingHistory(holding.id);
+}
+
+function toggleDepotHoldingHistoryFromRow(event, holding) {
+    if (!event.target.closest('a, button, input, select, textarea, label, [role="button"], [role="link"]')) {
+        toggleDepotHoldingHistory(holding);
+    }
+}
+
+function depotHoldingHistoryLabel(holding) {
+    const action = expandedDepotHoldingId.value === holding.id ? 'ausblenden' : 'anzeigen';
+
+    return `Tageswerte für ${stockDisplayName(holding)} ${action}`;
+}
+
+async function loadDepotHoldingHistory(holdingId) {
+    const depotId = activeDepot.value?.id;
+    if (!depotId) {
+        return;
+    }
+
+    depotHoldingHistory.value = { loading: true, error: false, data: null };
+    const history = depotHoldingHistory.value;
+
+    try {
+        history.data = await request(`/admin/active-depot/${depotId}/holdings/${holdingId}/history`);
+    } catch {
+        history.error = true;
+    } finally {
+        history.loading = false;
     }
 }
 
@@ -8894,12 +8945,25 @@ function intradayBackfillScheduleFormFromSettings(settings) {
                                 <article
                                     v-for="holding in depotHoldings"
                                     :key="`mobile-depot-holding-${holding.id}`"
-                                    class="mobile-depot-stock-card"
+                                    class="mobile-depot-stock-card depot-holding-summary"
+                                    @click="toggleDepotHoldingHistoryFromRow($event, holding)"
                                 >
                                     <div>
                                         <div class="mobile-depot-stock-heading">
                                             <div class="mobile-depot-stock-name">
-                                                <span v-if="holding.symbol && holding.name && holding.symbol !== holding.name">{{ holding.symbol }} · </span>{{ stockDisplayName(holding) }}
+                                                <button
+                                                    type="button"
+                                                    class="depot-holding-history-toggle"
+                                                    :aria-label="depotHoldingHistoryLabel(holding)"
+                                                    :aria-expanded="expandedDepotHoldingId === holding.id"
+                                                    :aria-controls="expandedDepotHoldingId === holding.id ? `mobile-depot-history-${holding.id}` : undefined"
+                                                    @click.stop="toggleDepotHoldingHistory(holding)"
+                                                >
+                                                    <v-icon :icon="expandedDepotHoldingId === holding.id ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="18" />
+                                                    <span>
+                                                        <span v-if="holding.symbol && holding.name && holding.symbol !== holding.name">{{ holding.symbol }} · </span>{{ stockDisplayName(holding) }}
+                                                    </span>
+                                                </button>
                                                 <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding)" />
                                             </div>
                                             <div class="mobile-depot-stock-day">
@@ -8984,6 +9048,13 @@ function intradayBackfillScheduleFormFromSettings(settings) {
                                             <v-icon icon="mdi-cart-minus" />
                                         </v-btn>
                                     </div>
+                                    <DepotHoldingHistory
+                                        v-if="expandedDepotHoldingId === holding.id"
+                                        :id="`mobile-depot-history-${holding.id}`"
+                                        :history="depotHoldingHistory"
+                                        @click.stop
+                                        @retry="loadDepotHoldingHistory(holding.id)"
+                                    />
                                 </article>
                             </div>
                             <v-table v-if="depotHoldings.length > 0" class="desktop-depot-stocks-table" density="compact">
@@ -9004,71 +9075,98 @@ function intradayBackfillScheduleFormFromSettings(settings) {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr v-for="holding in depotHoldings" :key="holding.id" :class="depotHoldingRowClass(holding)">
-                                        <td v-if="!isCompactDepotStocksTable">{{ holding.symbol || '-' }}</td>
-                                        <td class="depot-stock-name">
-                                            <div>
-                                                <span v-if="isCompactDepotStocksTable && holding.symbol && holding.name && holding.symbol !== holding.name">{{ holding.symbol }} · </span>{{ stockDisplayName(holding) }}
-                                                <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding)" />
-                                            </div>
-                                            <div
-                                                v-if="holding.subtitle"
-                                                class="stock-subtitle text-caption text-info font-weight-medium"
-                                            >
-                                                {{ holding.subtitle }}
-                                            </div>
-                                            <div class="depot-stock-isin">{{ holding.isin || '-' }}</div>
-                                        </td>
-                                        <td class="text-right">
-                                            <span class="depot-stock-day-change font-weight-bold" :class="previousDayChangePercentClass(holding)">
-                                                {{ formatPreviousDayChangePercent(holding) }}
-                                            </span>
-                                            <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding, 'previous_day_change_percent')" />
-                                        </td>
-                                        <td class="text-right">{{ formatPriceValue(holding.latest_price, holding.currency, { showCurrency: true }) }} <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding, 'latest_price')" /></td>
-                                        <td class="text-right">
-                                            {{ formatDepotDayReferencePrice(holding) }}
-                                            <div v-if="holding.day_reference_type === 'buy'" class="text-caption text-medium-emphasis">Buy Price</div>
-                                            <DataSourceMarkers v-else :markers="marketDataMarkersWithoutFree(holding, 'previous_day_price')" />
-                                        </td>
-                                        <td class="text-right">{{ formatDepotEurChange(marketDataNumber(holding.day_change_amount_eur)) }} <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding, 'day_change_amount_eur')" /></td>
-                                        <td class="text-right">{{ formatPositionPieces(holding) }}</td>
-                                        <td class="text-right">{{ formatStockHoldingValue(holding) }} <DataSourceMarkers :markers="depotHoldingValueMarkers(holding)" /></td>
-                                        <td class="text-right">{{ formatPriceValue(holding.year_start_price) }} <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding, 'year_start_price')" /></td>
-                                        <td class="text-right">
-                                            <span class="d-inline-flex align-center justify-end ga-1 font-weight-medium" :class="yearStartChangeClass(holding)">
-                                                <span>{{ yearStartChangeSymbol(holding) }}</span>
-                                                <span>{{ formatYearStartChangePercent(holding) }} <DataSourceMarkers :markers="depotYearStartChangeMarkers(holding)" /></span>
-                                            </span>
-                                        </td>
-                                        <td class="text-right">
-                                            <span class="font-weight-medium" :class="yearStartChangeClass(holding)">
-                                                {{ formatDepotEurChange(yearStartChangeAmount(holding)) }} <DataSourceMarkers :markers="depotYearStartChangeMarkers(holding)" />
-                                            </span>
-                                        </td>
-                                        <td class="text-right">
-                                            <v-btn
-                                                icon
-                                                variant="text"
-                                                color="success"
-                                                aria-label="Buy stock"
-                                                :disabled="!activeDepot || holdingsLoading"
-                                                @click.stop="openStockTransactionDialog(holding, 'buy')"
-                                            >
-                                                <v-icon icon="mdi-cart-plus" />
-                                            </v-btn>
-                                            <v-btn
-                                                icon
-                                                variant="text"
-                                                color="warning"
-                                                aria-label="Sell stock"
-                                                :disabled="!activeDepot || holdingsLoading"
-                                                @click.stop="openStockTransactionDialog(holding, 'sell')"
-                                            >
-                                                <v-icon icon="mdi-cart-minus" />
-                                            </v-btn>
-                                        </td>
-                                    </tr>
+                                    <template v-for="holding in depotHoldings" :key="holding.id">
+                                        <tr
+                                            class="depot-holding-summary"
+                                            :class="depotHoldingRowClass(holding)"
+                                            @click="toggleDepotHoldingHistoryFromRow($event, holding)"
+                                        >
+                                            <td v-if="!isCompactDepotStocksTable">{{ holding.symbol || '-' }}</td>
+                                            <td class="depot-stock-name">
+                                                <div>
+                                                    <button
+                                                        type="button"
+                                                        class="depot-holding-history-toggle"
+                                                        :aria-label="depotHoldingHistoryLabel(holding)"
+                                                        :aria-expanded="expandedDepotHoldingId === holding.id"
+                                                        :aria-controls="expandedDepotHoldingId === holding.id ? `desktop-depot-history-${holding.id}` : undefined"
+                                                        @click.stop="toggleDepotHoldingHistory(holding)"
+                                                    >
+                                                        <v-icon :icon="expandedDepotHoldingId === holding.id ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="18" />
+                                                        <span>
+                                                            <span v-if="isCompactDepotStocksTable && holding.symbol && holding.name && holding.symbol !== holding.name">{{ holding.symbol }} · </span>{{ stockDisplayName(holding) }}
+                                                        </span>
+                                                    </button>
+                                                    <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding)" />
+                                                </div>
+                                                <div
+                                                    v-if="holding.subtitle"
+                                                    class="stock-subtitle text-caption text-info font-weight-medium"
+                                                >
+                                                    {{ holding.subtitle }}
+                                                </div>
+                                                <div class="depot-stock-isin">{{ holding.isin || '-' }}</div>
+                                            </td>
+                                            <td class="text-right">
+                                                <span class="depot-stock-day-change font-weight-bold" :class="previousDayChangePercentClass(holding)">
+                                                    {{ formatPreviousDayChangePercent(holding) }}
+                                                </span>
+                                                <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding, 'previous_day_change_percent')" />
+                                            </td>
+                                            <td class="text-right">{{ formatPriceValue(holding.latest_price, holding.currency, { showCurrency: true }) }} <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding, 'latest_price')" /></td>
+                                            <td class="text-right">
+                                                {{ formatDepotDayReferencePrice(holding) }}
+                                                <div v-if="holding.day_reference_type === 'buy'" class="text-caption text-medium-emphasis">Buy Price</div>
+                                                <DataSourceMarkers v-else :markers="marketDataMarkersWithoutFree(holding, 'previous_day_price')" />
+                                            </td>
+                                            <td class="text-right">{{ formatDepotEurChange(marketDataNumber(holding.day_change_amount_eur)) }} <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding, 'day_change_amount_eur')" /></td>
+                                            <td class="text-right">{{ formatPositionPieces(holding) }}</td>
+                                            <td class="text-right">{{ formatStockHoldingValue(holding) }} <DataSourceMarkers :markers="depotHoldingValueMarkers(holding)" /></td>
+                                            <td class="text-right">{{ formatPriceValue(holding.year_start_price) }} <DataSourceMarkers :markers="marketDataMarkersWithoutFree(holding, 'year_start_price')" /></td>
+                                            <td class="text-right">
+                                                <span class="d-inline-flex align-center justify-end ga-1 font-weight-medium" :class="yearStartChangeClass(holding)">
+                                                    <span>{{ yearStartChangeSymbol(holding) }}</span>
+                                                    <span>{{ formatYearStartChangePercent(holding) }} <DataSourceMarkers :markers="depotYearStartChangeMarkers(holding)" /></span>
+                                                </span>
+                                            </td>
+                                            <td class="text-right">
+                                                <span class="font-weight-medium" :class="yearStartChangeClass(holding)">
+                                                    {{ formatDepotEurChange(yearStartChangeAmount(holding)) }} <DataSourceMarkers :markers="depotYearStartChangeMarkers(holding)" />
+                                                </span>
+                                            </td>
+                                            <td class="text-right">
+                                                <v-btn
+                                                    icon
+                                                    variant="text"
+                                                    color="success"
+                                                    aria-label="Buy stock"
+                                                    :disabled="!activeDepot || holdingsLoading"
+                                                    @click.stop="openStockTransactionDialog(holding, 'buy')"
+                                                >
+                                                    <v-icon icon="mdi-cart-plus" />
+                                                </v-btn>
+                                                <v-btn
+                                                    icon
+                                                    variant="text"
+                                                    color="warning"
+                                                    aria-label="Sell stock"
+                                                    :disabled="!activeDepot || holdingsLoading"
+                                                    @click.stop="openStockTransactionDialog(holding, 'sell')"
+                                                >
+                                                    <v-icon icon="mdi-cart-minus" />
+                                                </v-btn>
+                                            </td>
+                                        </tr>
+                                        <tr v-if="expandedDepotHoldingId === holding.id" class="depot-holding-history-row">
+                                            <td :colspan="isCompactDepotStocksTable ? 11 : 12">
+                                                <DepotHoldingHistory
+                                                    :id="`desktop-depot-history-${holding.id}`"
+                                                    :history="depotHoldingHistory"
+                                                    @retry="loadDepotHoldingHistory(holding.id)"
+                                                />
+                                            </td>
+                                        </tr>
+                                    </template>
                                 </tbody>
                                 <tfoot>
                                     <tr>
@@ -10668,6 +10766,28 @@ function intradayBackfillScheduleFormFromSettings(settings) {
     overflow-wrap: anywhere;
 }
 
+.depot-holding-summary,
+.depot-holding-history-toggle {
+    cursor: pointer;
+}
+
+.depot-holding-history-toggle {
+    align-items: center;
+    display: inline-flex;
+    gap: 4px;
+    min-height: 32px;
+    text-align: left;
+}
+
+.depot-holding-history-toggle:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+}
+
+.depot-holding-history-row > td {
+    padding-block: 0.75rem;
+}
+
 .depot-stock-day-change {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -10700,6 +10820,10 @@ function intradayBackfillScheduleFormFromSettings(settings) {
         gap: 10px;
         grid-template-columns: minmax(0, 1fr);
         padding: 12px;
+    }
+
+    .mobile-depot-stock-name .depot-holding-history-toggle {
+        min-height: 44px;
     }
 
     .mobile-depot-stock-heading {
