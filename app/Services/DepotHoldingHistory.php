@@ -43,21 +43,24 @@ class DepotHoldingHistory
         $central = MarketPriceStore::enabled();
         $records = $holding->dailyPrices()
             ->where('currency', $holding->currency)
-            ->whereBetween('trading_date', [$referenceDate, $today->toDateString()])
+            ->where('trading_date', '>=', $referenceDate)
+            ->where('trading_date', '<', $today->copy()->addDay()->toDateString())
             ->where('close', '>', 0)
             ->where(fn ($query) => $query->whereNull('raw_payload->quarantined')->orWhere('raw_payload->quarantined', false))
             ->when($central, fn ($query) => $query
                 ->where(fn ($query) => $query->where('adjustment_basis', 'unadjusted')
                     ->orWhere(fn ($query) => $query->where('source_key', 'yahoo_daily')->where('adjustment_basis', 'split_adjusted')))
                 ->where('record_kind', 'bar')
-                ->whereIn('price_type', ['ohlc', 'historical_eod', 'official_close']))
-            ->whereIn('source_key', ['eodhd_eod', 'yahoo_daily'])
+                ->whereIn('price_type', ['ohlc', 'historical_eod', 'official_close'])
+                ->whereExists(fn ($query) => $query->selectRaw('1')->from('market_prices')
+                    ->whereColumn('market_prices.id', 'stock_holding_daily_prices.id')->where('market_prices.close', '>', 0)))
             ->orderByDesc('trading_date')
             ->orderByRaw("CASE WHEN source_key = 'eodhd_eod' THEN 0 WHEN source_key = 'yahoo_daily' THEN 1 ELSE 2 END")
             ->orderByDesc('id')
             ->get(['id', 'trading_date', 'close', 'adjusted_close', 'source_key', 'source_name', 'raw_payload', 'updated_at',
                 ...($central ? ['fetched_at'] : [])])
-            ->filter(fn (StockHoldingDailyPrice $price): bool => $this->eligibleDate($holding, $price, $timezone, $today));
+            ->filter(fn (StockHoldingDailyPrice $price): bool => is_finite((float) $price->close) && (float) $price->close > 0
+                && $this->eligibleDate($holding, $price, $timezone, $today));
 
         $events = $this->comparison->events($records, $timezone);
         $result['ledger_review_dates'] = array_values(array_filter(array_keys($events),
@@ -91,9 +94,23 @@ class DepotHoldingHistory
             $day = Carbon::parse($date, $timezone);
             $previousDate = $this->calendar->coversDate($holding, $day)
                 ? $this->calendar->previousDay($holding, $day)?->toDateString() : null;
-            $previous = $previousDate === null ? null : $recordsByDay->get($previousDate)?->firstWhere('source_key', $price->source_key);
-            $previous ??= $previousDate === null ? null : $dailyPrices->get($previousDate);
+            $previousRecords = $previousDate === null ? null : $recordsByDay->get($previousDate);
+            $previous = $previousRecords?->firstWhere('source_key', $price->source_key) ?? $previousRecords?->first();
             $comparison = $this->comparison->compare($price, $previous, $previousDate, $events);
+
+            if ($comparison['comparison_status'] === 'source_mismatch' || $comparison['comparison_status'] === 'unsupported_source') {
+                foreach ($recordsByDay->get($date) as $candidate) {
+                    $reference = $previousRecords?->firstWhere('source_key', $candidate->source_key);
+                    $candidateComparison = $this->comparison->compare($candidate, $reference, $previousDate, $events);
+                    if ($candidateComparison['change_percent'] !== null) {
+                        $price = $candidate;
+                        $previous = $reference;
+                        $comparison = $candidateComparison;
+
+                        break;
+                    }
+                }
+            }
             $result['prices'][] = [
                 'trading_date' => $date,
                 'close' => $price->close,
@@ -127,7 +144,8 @@ class DepotHoldingHistory
         }
 
         if ($day->gte($today)) {
-            return $fetchedAt !== null && $this->calendar->sessionHasSettled($holding, $day);
+            return in_array($price->source_key, ['eodhd_eod', 'yahoo_daily'], true)
+                && $fetchedAt !== null && $this->calendar->sessionHasSettled($holding, $day);
         }
 
         return true;

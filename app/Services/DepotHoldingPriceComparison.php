@@ -107,6 +107,11 @@ class DepotHoldingPriceComparison
             return [...$result, 'comparison_status' => 'source_mismatch'];
         }
 
+        if (! is_finite((float) $price->close) || ! is_finite((float) $previous->close)
+            || (float) $price->close <= 0 || (float) $previous->close <= 0) {
+            return [...$result, 'comparison_status' => 'invalid_price'];
+        }
+
         $rawRatio = (float) $price->close / (float) $previous->close;
         $adjustedRatio = $this->adjustedRatio($price, $previous);
         $ratio = $rawRatio;

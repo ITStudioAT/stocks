@@ -23,6 +23,7 @@ function formatDate(date) {
 
 const comparisonMessages = {
     missing_reference: 'Kurs des vorherigen Handelstags fehlt',
+    invalid_price: 'Ungültiger Vergleichskurs',
     calendar_unknown: 'Handelskalender nicht verifiziert',
     unsupported_source: 'Kursbereinigung der Datenquelle unbekannt',
     source_mismatch: 'Unterschiedliche Datenanbieter; Vergleich nicht gesichert',
@@ -66,19 +67,19 @@ function formatChange(change) {
         <p v-else-if="!history?.data?.started_on" class="text-body-2 text-medium-emphasis">
             Für den aktuellen Bestand ist kein Kaufdatum hinterlegt.
         </p>
-        <p v-else-if="prices.length === 0" class="text-body-2 text-medium-emphasis">
-            Seit dem Kauf sind keine Schlusskurse gespeichert.
-        </p>
         <template v-else>
-            <p class="text-caption text-medium-emphasis">Kursänderung zum vorherigen Handelstag, keine persönliche Anlageperformance. EODHD liefert gehandelte Kurse, Yahoo splitbereinigte Kurse. Nicht bestätigte Kapitalmaßnahmen können fehlen.</p>
+            <p class="text-caption text-medium-emphasis">Kursänderung zum vorherigen Handelstag, keine persönliche Anlageperformance. EODHD liefert gehandelte Kurse, Yahoo splitbereinigte Kurse. Nicht bestätigte Kapitalmaßnahmen können fehlen. Bei Börsen ohne verifizierte Schlusszeit erscheinen Tageswerte frühestens am Folgetag.</p>
             <p v-if="history.data.ledger_review_dates?.length" class="text-caption text-medium-emphasis" role="status">
                 Split im Zeitraum: Depotbuchungen und Stückzahlen prüfen (keine automatische Umbuchung).
             </p>
             <p v-if="history.data.calendar_complete === false" class="text-caption text-medium-emphasis">Handelskalender nicht vollständig verifiziert.</p>
-            <p v-if="history.data.missing_dates?.length" class="text-caption text-medium-emphasis" :title="history.data.missing_dates.map(formatDate).join(', ')">
-                {{ history.data.missing_dates.length }} fehlende Handelstage
-            </p>
-            <table class="depot-holding-history-prices" aria-label="Schlusskurse seit Kauf">
+            <details v-if="history.data.missing_dates?.length" class="text-caption text-medium-emphasis">
+                <summary>{{ history.data.missing_dates.length }} fehlende Handelstage</summary>
+                <p>{{ history.data.missing_dates.slice(-20).reverse().map(formatDate).join(', ') }}</p>
+                <p v-if="history.data.missing_dates.length > 20">Weitere fehlende Handelstage: {{ history.data.missing_dates.length - 20 }}</p>
+            </details>
+            <p v-if="prices.length === 0" class="text-body-2 text-medium-emphasis">Seit dem Kauf sind keine Schlusskurse gespeichert.</p>
+            <table v-else class="depot-holding-history-prices" aria-label="Schlusskurse seit Kauf">
                 <thead>
                     <tr>
                         <th scope="col">Handelstag</th>
@@ -95,7 +96,7 @@ function formatChange(change) {
                             <small v-if="price.close_basis === 'split_adjusted'" class="d-block text-medium-emphasis">splitbereinigt</small>
                         </td>
                         <td :class="{ 'text-success': price.change_percent > 0, 'text-error': price.change_percent < 0 }">
-                            <span :title="comparisonTitle(price)" :aria-label="comparisonTitle(price)">{{ formatChange(price.change_percent) }}</span>
+                            <span :title="comparisonTitle(price)" :aria-label="formatChange(price.change_percent) + ' · ' + comparisonTitle(price)">{{ formatChange(price.change_percent) }}</span>
                             <small v-if="price.change_percent === null && price.comparison_status" class="d-block text-medium-emphasis">{{ comparisonMessages[price.comparison_status] }}</small>
                             <small v-if="price.split_event" class="d-block text-medium-emphasis">{{ price.comparison_status === 'split_adjusted' ? 'Split bereinigt' : 'Split ungeklärt' }}</small>
                             <small v-if="price.dividend_event" class="d-block text-medium-emphasis">Dividendenereignis</small>

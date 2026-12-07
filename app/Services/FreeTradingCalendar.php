@@ -40,7 +40,7 @@ class FreeTradingCalendar
     }
 
     /** @return array{open: Carbon, close: Carbon}|null */
-    public function sessionInTimezone(string $timezone, Carbon $date): ?array
+    public function sessionInTimezone(string $timezone, Carbon $date, ?string $calendarKey = null): ?array
     {
         if (! in_array($timezone, ['America/New_York', 'Europe/Berlin'], true)) {
             return null;
@@ -53,7 +53,7 @@ class FreeTradingCalendar
         }
         $us = $timezone === 'America/New_York';
         $early = ['2025-07-03', '2025-11-28', '2025-12-24', '2026-11-27', '2026-12-24', '2027-11-26', '2028-07-03', '2028-11-24'];
-        $overrides = config('services.market_data.session_overrides.'.($us ? 'US' : 'XETRA'), []);
+        $overrides = config('services.market_data.session_overrides.'.($calendarKey ?? ($us ? 'US' : 'XETRA')), []);
         if (array_key_exists($day->toDateString(), $overrides) && $overrides[$day->toDateString()] === null) {
             return null;
         }

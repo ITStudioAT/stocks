@@ -51,11 +51,7 @@ class DepotHoldingTradingCalendar
         $timezone = $this->timezone($holding);
         $day = $day->copy()->setTimezone($timezone)->startOfDay();
         if (in_array($key, ['US', 'XETRA', 'XFRA'], true)) {
-            if ($key === 'XFRA' && $this->closedByOverride($key, $day)) {
-                return false;
-            }
-
-            return $this->calendar->sessionInTimezone($timezone, $day) !== null;
+            return $this->calendar->sessionInTimezone($timezone, $day, $key) !== null;
         }
 
         $holidays = config('services.market_data.depot_calendars.'.$key.'.holidays.'.$day->year);

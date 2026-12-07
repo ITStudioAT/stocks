@@ -1,3 +1,14 @@
+## 2.0.6
+
+### Depot
+
+- Tageskurse und Anlageperformance werden getrennt dargestellt. Bestätigte Splits, Dividendenereignisse, nicht vergleichbare Anbieterstände und Datenlücken werden gekennzeichnet.
+- Börsenspezifische Feiertage und Schlusszeiten, Kursherkunft sowie exakte FIFO-Stückzahlen werden berücksichtigt. Bei Splits werden Depotbuchungen nicht automatisch geändert.
+
+### Sicherheit
+
+- Laravel, Symfony und betroffene npm-Abhängigkeiten werden auf kompatible, auditierte Sicherheitsversionen aktualisiert.
+
 ## 2.0.5
 
 ### Depot

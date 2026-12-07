@@ -147,7 +147,7 @@ class DepotHoldingHistoryTest extends TestCase
         $this->travelTo(Carbon::parse('2026-11-11 18:00:00', 'Europe/Vienna'));
         $this->getJson($url)->assertOk()->assertJsonCount(2, 'prices');
         StockHoldingDailyPrice::query()->where('stock_holding_id', $holding->id)
-            ->where('trading_date', '2026-11-11')->update(['updated_at' => now()]);
+            ->whereDate('trading_date', '2026-11-11')->update(['updated_at' => now()]);
         $this->getJson($url)->assertOk()
             ->assertJsonCount(3, 'prices')
             ->assertJsonPath('prices.0.previous_trading_date', '2026-11-09')
@@ -342,6 +342,99 @@ class DepotHoldingHistoryTest extends TestCase
             ->assertJsonPath('prices.0.previous_close', '50.00000000')
             ->assertJsonPath('prices.0.previous_source_key', 'yahoo_daily')
             ->assertJsonPath('prices.1.close', '100.00000000');
+    }
+
+    public function test_history_applies_reverse_splits_and_identifies_dividend_events(): void
+    {
+        config(['services.market_data.central_enabled' => true]);
+        $this->travelTo(Carbon::parse('2026-11-13'));
+        $depot = Depot::factory()->create(['is_active' => true]);
+        $holding = $this->holding();
+        $this->book($depot, $holding, '2026-11-09', 'buy', 10);
+        $listing = app(MarketIdentityRegistry::class)->listing($holding);
+        $events = [
+            'splits' => [[
+                'date' => Carbon::parse('2026-11-10 09:00:00', 'Europe/Berlin')->timestamp,
+                'numerator' => 1, 'denominator' => 10,
+            ]],
+            'dividends' => [[
+                'date' => Carbon::parse('2026-11-11 09:00:00', 'Europe/Berlin')->timestamp,
+                'amount' => 3,
+            ]],
+        ];
+
+        foreach ([
+            ['2026-11-09', 'eodhd_eod', 10, 97, []],
+            ['2026-11-10', 'eodhd_eod', 100, 97, []],
+            ['2026-11-11', 'eodhd_eod', 97, 97, []],
+            ['2026-11-11', 'yahoo_daily', 97, 97, ['events' => $events]],
+        ] as [$date, $source, $close, $adjusted, $raw]) {
+            $attributes = app(MarketPriceLegacyImporter::class)->attributes($holding, [
+                'source_key' => $source, 'interval' => '1d', 'trading_date' => $date,
+                'currency' => 'EUR', 'open' => $close, 'high' => $close, 'low' => $close,
+                'close' => $close, 'adjusted_close' => $adjusted, 'raw_payload' => $raw,
+                'fetched_at' => '2026-11-12 02:00:00',
+            ]);
+            app(MarketPriceStore::class)->store($listing->id, $attributes);
+        }
+
+        $this->actingAs($this->admin())->getJson(route('admin.active-depot.holdings.history', [$depot, $holding]))
+            ->assertOk()
+            ->assertJsonPath('prices.0.dividend_event', true)
+            ->assertJsonPath('prices.0.change_percent', -3)
+            ->assertJsonPath('prices.1.change_percent', 0)
+            ->assertJsonPath('prices.1.raw_change_percent', 900)
+            ->assertJsonPath('prices.1.split_factor', 0.1);
+    }
+
+    public function test_history_rejects_mixed_yahoo_adjustment_vintages(): void
+    {
+        config(['services.market_data.central_enabled' => true]);
+        $this->travelTo(Carbon::parse('2026-11-13'));
+        $depot = Depot::factory()->create(['is_active' => true]);
+        $holding = $this->holding();
+        $this->book($depot, $holding, '2026-11-09', 'buy', 1);
+        $listing = app(MarketIdentityRegistry::class)->listing($holding);
+        $split = ['events' => ['splits' => [[
+            'date' => Carbon::parse('2026-11-10 09:00:00', 'Europe/Berlin')->timestamp,
+            'numerator' => 2, 'denominator' => 1,
+        ]]]];
+
+        foreach ([
+            ['2026-11-09', 100, '2026-11-09 19:00:00', []],
+            ['2026-11-10', 50, '2026-11-10 19:00:00', $split],
+        ] as [$date, $close, $fetched, $raw]) {
+            $attributes = app(MarketPriceLegacyImporter::class)->attributes($holding, [
+                'source_key' => 'yahoo_daily', 'interval' => '1d', 'trading_date' => $date,
+                'currency' => 'EUR', 'open' => $close, 'high' => $close, 'low' => $close,
+                'close' => $close, 'adjusted_close' => $close, 'raw_payload' => $raw, 'fetched_at' => $fetched,
+            ]);
+            app(MarketPriceStore::class)->store($listing->id, $attributes);
+        }
+
+        $this->actingAs($this->admin())->getJson(route('admin.active-depot.holdings.history', [$depot, $holding]))
+            ->assertOk()->assertJsonPath('prices.0.change_percent', null)
+            ->assertJsonPath('prices.0.comparison_status', 'split_unverified');
+    }
+
+    public function test_history_excludes_a_central_daily_bar_without_an_actual_close(): void
+    {
+        config(['services.market_data.central_enabled' => true]);
+        $this->travelTo(Carbon::parse('2026-11-12'));
+        $depot = Depot::factory()->create(['is_active' => true]);
+        $holding = $this->holding();
+        $this->book($depot, $holding, '2026-11-09', 'buy', 1);
+        $listing = app(MarketIdentityRegistry::class)->listing($holding);
+        $attributes = app(MarketPriceLegacyImporter::class)->attributes($holding, [
+            'source_key' => 'eodhd_eod', 'interval' => '1d', 'trading_date' => '2026-11-09',
+            'currency' => 'EUR', 'open' => 100, 'high' => 100, 'low' => 100,
+            'fetched_at' => '2026-11-10 02:00:00',
+        ]);
+        app(MarketPriceStore::class)->store($listing->id, [...$attributes, 'close' => null, 'price' => '100']);
+
+        $this->actingAs($this->admin())->getJson(route('admin.active-depot.holdings.history', [$depot, $holding]))
+            ->assertOk()->assertJsonCount(0, 'prices')
+            ->assertJsonPath('missing_dates.0', '2026-11-09');
     }
 
     private function daily(StockHolding $holding, string $date, float $close, ?float $adjusted = null): void
