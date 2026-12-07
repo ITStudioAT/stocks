@@ -36,6 +36,16 @@ class FreeTradingCalendar
         if ($timezone === null) {
             return null;
         }
+        return $this->sessionInTimezone($timezone, $date);
+    }
+
+    /** @return array{open: Carbon, close: Carbon}|null */
+    public function sessionInTimezone(string $timezone, Carbon $date): ?array
+    {
+        if (! in_array($timezone, ['America/New_York', 'Europe/Berlin'], true)) {
+            return null;
+        }
+
         $day = $date->copy()->setTimezone($timezone)->startOfDay();
         $holidays = $timezone === 'America/New_York' ? self::UsHolidays : self::GermanHolidays;
         if (! isset($holidays[$day->year]) || $day->isWeekend() || in_array($day->format('m-d'), $holidays[$day->year], true)) {
@@ -100,7 +110,16 @@ class FreeTradingCalendar
             return false;
         }
 
-        $calendar = $timezone === 'America/New_York' ? self::UsHolidays : self::GermanHolidays;
+        return $this->coversDateInTimezone($timezone, $date);
+    }
+
+    public function coversDateInTimezone(string $timezone, Carbon $date): bool
+    {
+        $calendar = match ($timezone) {
+            'America/New_York' => self::UsHolidays,
+            'Europe/Berlin' => self::GermanHolidays,
+            default => [],
+        };
 
         return isset($calendar[$date->copy()->setTimezone($timezone)->year]);
     }

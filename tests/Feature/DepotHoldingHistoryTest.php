@@ -41,7 +41,7 @@ class DepotHoldingHistoryTest extends TestCase
             '2026-11-06' => 90, '2026-11-09' => 99, '2026-11-11' => 110,
             '2026-11-16' => 115] as $date => $close) {
             StockHoldingDailyPrice::factory()->for($holding)->create([
-                'trading_date' => $date, 'close' => $close, 'adjusted_close' => 10, 'currency' => 'EUR',
+                'trading_date' => $date, 'close' => $close, 'adjusted_close' => $close / 2, 'currency' => 'EUR',
             ]);
         }
         StockHoldingDailyPrice::factory()->for($holding)->create([
@@ -145,6 +145,9 @@ class DepotHoldingHistoryTest extends TestCase
         $this->actingAs($this->admin())->getJson($url)
             ->assertOk()->assertJsonCount(2, 'prices')->assertJsonPath('missing_dates', []);
         $this->travelTo(Carbon::parse('2026-11-11 18:00:00', 'Europe/Vienna'));
+        $this->getJson($url)->assertOk()->assertJsonCount(2, 'prices');
+        StockHoldingDailyPrice::query()->where('stock_holding_id', $holding->id)
+            ->where('trading_date', '2026-11-11')->update(['updated_at' => now()]);
         $this->getJson($url)->assertOk()
             ->assertJsonCount(3, 'prices')
             ->assertJsonPath('prices.0.previous_trading_date', '2026-11-09')
@@ -155,7 +158,7 @@ class DepotHoldingHistoryTest extends TestCase
     {
         $this->travelTo(Carbon::parse('2026-11-12'));
         $depot = Depot::factory()->create(['is_active' => true]);
-        $holding = StockHolding::factory()->create(['currency' => 'EUR', 'exchange' => 'VIENNA', 'mic_code' => 'XWBO']);
+        $holding = StockHolding::factory()->create(['currency' => 'CHF', 'exchange' => 'SIX', 'mic_code' => 'XSWX']);
         $this->book($depot, $holding, '2026-11-09', 'buy', 1);
         $this->daily($holding, '2026-11-09', 100);
         $this->daily($holding, '2026-11-10', 102);
@@ -235,7 +238,9 @@ class DepotHoldingHistoryTest extends TestCase
             ->assertJsonPath('prices.0.close', '50.00000000')
             ->assertJsonPath('prices.0.change_percent', 0)
             ->assertJsonPath('prices.0.comparison_status', 'split_adjusted')
-            ->assertJsonPath('prices.0.split_factor', 2);
+            ->assertJsonPath('prices.0.split_factor', 2)
+            ->assertJsonPath('prices.0.raw_change_percent', -50)
+            ->assertJsonPath('ledger_review_dates', ['2026-11-10']);
         $this->assertDatabaseCount('depot_transactions', 1);
     }
 
@@ -259,6 +264,86 @@ class DepotHoldingHistoryTest extends TestCase
             ->assertJsonPath('prices.0.change_percent', 2);
     }
 
+    public function test_history_uses_verified_vienna_exchange_days_instead_of_national_holidays(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-10 12:00:00', 'Europe/Vienna'));
+        $depot = Depot::factory()->create(['is_active' => true]);
+        $holding = StockHolding::factory()->create(['currency' => 'EUR', 'exchange' => 'VIENNA', 'mic_code' => 'XWBO']);
+        $this->book($depot, $holding, '2026-10-23', 'buy', 1);
+        foreach (['2026-10-23' => 100, '2026-10-26' => 900, '2026-10-27' => 101,
+            '2026-12-07' => 100, '2026-12-08' => 102, '2026-12-09' => 104] as $date => $close) {
+            $this->daily($holding, $date, $close);
+        }
+
+        $this->actingAs($this->admin())->getJson(route('admin.active-depot.holdings.history', [$depot, $holding]))
+            ->assertOk()->assertJsonCount(5, 'prices')
+            ->assertJsonPath('calendar_complete', true)
+            ->assertJsonPath('prices.0.previous_trading_date', '2026-12-08')
+            ->assertJsonPath('prices.0.change_percent', 1.96)
+            ->assertJsonPath('prices.3.previous_trading_date', '2026-10-23')
+            ->assertJsonPath('prices.3.change_percent', 1);
+    }
+
+    public function test_history_does_not_infer_calendar_years_outside_verified_coverage(): void
+    {
+        $this->travelTo(Carbon::parse('2025-01-03'));
+        $depot = Depot::factory()->create(['is_active' => true]);
+        $holding = $this->holding();
+        $this->book($depot, $holding, '2024-12-30', 'buy', 1);
+        $this->daily($holding, '2024-12-30', 100);
+        $this->daily($holding, '2025-01-02', 102);
+        $this->actingAs($this->admin())->getJson(route('admin.active-depot.holdings.history', [$depot, $holding]))
+            ->assertOk()
+            ->assertJsonPath('calendar_complete', false)
+            ->assertJsonPath('prices.0.change_percent', null)
+            ->assertJsonPath('prices.0.comparison_status', 'calendar_unknown');
+    }
+
+    public function test_history_keeps_fractional_fifo_lots_exact(): void
+    {
+        $this->travelTo(Carbon::parse('2026-11-12'));
+        $depot = Depot::factory()->create(['is_active' => true]);
+        $holding = $this->holding();
+        $this->book($depot, $holding, '2026-11-05', 'buy', '0.10000000');
+        $this->book($depot, $holding, '2026-11-06', 'buy', '0.20000000');
+        $this->book($depot, $holding, '2026-11-09', 'sell', '0.10000000');
+        $this->book($depot, $holding, '2026-11-10', 'sell', '0.19999999');
+        $url = route('admin.active-depot.holdings.history', [$depot, $holding]);
+        $this->actingAs($this->admin())->getJson($url)->assertOk()->assertJsonPath('started_on', '2026-11-06');
+        $this->book($depot, $holding, '2026-11-11', 'sell', '0.00000001');
+        $this->getJson($url)->assertOk()->assertJsonPath('started_on', null);
+    }
+
+    public function test_history_prefers_a_matching_reference_provider_when_both_are_available(): void
+    {
+        config(['services.market_data.central_enabled' => true]);
+        $this->travelTo(Carbon::parse('2026-11-12'));
+        $depot = Depot::factory()->create(['is_active' => true]);
+        $holding = $this->holding();
+        $this->book($depot, $holding, '2026-11-09', 'buy', 1);
+        $listing = app(MarketIdentityRegistry::class)->listing($holding);
+
+        foreach ([
+            ['2026-11-09', 'eodhd_eod', 100],
+            ['2026-11-09', 'yahoo_daily', 50],
+            ['2026-11-10', 'yahoo_daily', 51],
+        ] as [$date, $source, $close]) {
+            $attributes = app(MarketPriceLegacyImporter::class)->attributes($holding, [
+                'source_key' => $source, 'interval' => '1d', 'trading_date' => $date,
+                'currency' => 'EUR', 'open' => $close, 'high' => $close, 'low' => $close,
+                'close' => $close, 'adjusted_close' => $close, 'fetched_at' => '2026-11-11 02:00:00',
+            ]);
+            app(MarketPriceStore::class)->store($listing->id, $attributes);
+        }
+
+        $this->actingAs($this->admin())->getJson(route('admin.active-depot.holdings.history', [$depot, $holding]))
+            ->assertOk()
+            ->assertJsonPath('prices.0.change_percent', 2)
+            ->assertJsonPath('prices.0.previous_close', '50.00000000')
+            ->assertJsonPath('prices.0.previous_source_key', 'yahoo_daily')
+            ->assertJsonPath('prices.1.close', '100.00000000');
+    }
+
     private function daily(StockHolding $holding, string $date, float $close, ?float $adjusted = null): void
     {
         StockHoldingDailyPrice::factory()->for($holding)->create([
@@ -280,7 +365,7 @@ class DepotHoldingHistoryTest extends TestCase
         return StockHolding::factory()->create(['currency' => 'EUR', 'exchange' => 'XETRA', 'mic_code' => 'XETR']);
     }
 
-    private function book(Depot $depot, StockHolding $holding, string $date, string $type, int $pieces): void
+    private function book(Depot $depot, StockHolding $holding, string $date, string $type, int|string $pieces): void
     {
         DepotTransaction::factory()->for($depot)->for($holding)->create([
             'booked_at' => $date, 'type' => $type, 'pieces' => $pieces,

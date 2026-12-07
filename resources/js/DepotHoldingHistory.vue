@@ -29,13 +29,16 @@ const comparisonMessages = {
     split_unverified: 'Split oder Kursbereinigung nicht eindeutig verifiziert',
     adjustment_unverified: 'Kursbereinigung nicht eindeutig verifiziert',
     split_adjusted: 'Splitbereinigte Kursänderung',
-    ok: 'Kursänderung ohne Dividenden, Gebühren oder Steuern',
+    ok: 'Kursänderung ohne Dividenden, Gebühren oder Steuern; nicht bestätigte Kapitalmaßnahmen können fehlen',
 };
 
 function comparisonTitle(price) {
     const explanation = comparisonMessages[price.comparison_status] ?? 'Kurs des vorherigen Handelstags fehlt';
     const sources = [price.previous_source_key, price.source_key].filter(Boolean).join(' → ');
-    return sources ? explanation + ' · ' + sources : explanation;
+    const reference = price.previous_trading_date && price.previous_close !== null && price.previous_close !== undefined
+        ? formatDate(price.previous_trading_date) + ': ' + formatPriceValue(price.previous_close, props.history.data.currency, { showCurrency: true })
+        : '';
+    return [explanation, sources, reference].filter(Boolean).join(' · ');
 }
 
 function formatChange(change) {
@@ -67,7 +70,10 @@ function formatChange(change) {
             Seit dem Kauf sind keine Schlusskurse gespeichert.
         </p>
         <template v-else>
-            <p class="text-caption text-medium-emphasis">Kursänderung zum vorherigen Handelstag, keine persönliche Anlageperformance. Yahoo-Kurse sind splitbereinigt.</p>
+            <p class="text-caption text-medium-emphasis">Kursänderung zum vorherigen Handelstag, keine persönliche Anlageperformance. EODHD liefert gehandelte Kurse, Yahoo splitbereinigte Kurse. Nicht bestätigte Kapitalmaßnahmen können fehlen.</p>
+            <p v-if="history.data.ledger_review_dates?.length" class="text-caption text-medium-emphasis" role="status">
+                Split im Zeitraum: Depotbuchungen und Stückzahlen prüfen (keine automatische Umbuchung).
+            </p>
             <p v-if="history.data.calendar_complete === false" class="text-caption text-medium-emphasis">Handelskalender nicht vollständig verifiziert.</p>
             <p v-if="history.data.missing_dates?.length" class="text-caption text-medium-emphasis" :title="history.data.missing_dates.map(formatDate).join(', ')">
                 {{ history.data.missing_dates.length }} fehlende Handelstage
@@ -89,7 +95,8 @@ function formatChange(change) {
                             <small v-if="price.close_basis === 'split_adjusted'" class="d-block text-medium-emphasis">splitbereinigt</small>
                         </td>
                         <td :class="{ 'text-success': price.change_percent > 0, 'text-error': price.change_percent < 0 }">
-                            <span :title="comparisonTitle(price)">{{ formatChange(price.change_percent) }}</span>
+                            <span :title="comparisonTitle(price)" :aria-label="comparisonTitle(price)">{{ formatChange(price.change_percent) }}</span>
+                            <small v-if="price.change_percent === null && price.comparison_status" class="d-block text-medium-emphasis">{{ comparisonMessages[price.comparison_status] }}</small>
                             <small v-if="price.split_event" class="d-block text-medium-emphasis">{{ price.comparison_status === 'split_adjusted' ? 'Split bereinigt' : 'Split ungeklärt' }}</small>
                             <small v-if="price.dividend_event" class="d-block text-medium-emphasis">Dividendenereignis</small>
                             <small v-else-if="price.adjustment_difference" class="d-block text-medium-emphasis">Bereinigungsabweichung</small>
@@ -142,5 +149,10 @@ function formatChange(change) {
 
 .depot-holding-history-prices td {
     white-space: nowrap;
+}
+
+.depot-holding-history-prices small {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 </style>

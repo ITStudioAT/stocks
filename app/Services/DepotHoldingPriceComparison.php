@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\StockHoldingDailyPrice;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Throwable;
 
 class DepotHoldingPriceComparison
 {
@@ -30,7 +31,7 @@ class DepotHoldingPriceComparison
                     }
 
                     $timestamp = (int) $event['date'];
-                    if ($timestamp <= 0) {
+                    if ($timestamp <= 0 || $timestamp > now()->timestamp) {
                         continue;
                     }
 
@@ -66,9 +67,14 @@ class DepotHoldingPriceComparison
         return $events;
     }
 
-    /** @param array<string, mixed> $event @return array<string, mixed> */
-    public function compare(StockHoldingDailyPrice $price, ?StockHoldingDailyPrice $previous, ?string $previousDate, array $event): array
+    /**
+     * @param  array<string, array<string, mixed>>  $events
+     * @return array<string, mixed>
+     */
+    public function compare(StockHoldingDailyPrice $price, ?StockHoldingDailyPrice $previous, ?string $previousDate, array $events): array
     {
+        $date = $price->trading_date->toDateString();
+        $event = $events[$date] ?? [];
         $source = $price->source_key;
         $result = [
             'change_percent' => null,
@@ -82,6 +88,7 @@ class DepotHoldingPriceComparison
             'split_event' => array_key_exists('split_factor', $event),
             'dividend_event' => $event['dividend'] ?? false,
             'adjustment_difference' => false,
+            'raw_change_percent' => null,
         ];
 
         if ($previousDate === null) {
@@ -103,6 +110,11 @@ class DepotHoldingPriceComparison
         $rawRatio = (float) $price->close / (float) $previous->close;
         $adjustedRatio = $this->adjustedRatio($price, $previous);
         $ratio = $rawRatio;
+        $result['raw_change_percent'] = round(($rawRatio - 1) * 100, 2);
+
+        if ($source === 'yahoo_daily' && ! $this->compatibleYahooVintage($price, $previous, $previousDate, $events)) {
+            return [...$result, 'comparison_status' => 'split_unverified'];
+        }
 
         if ($result['split_event']) {
             $factor = $result['split_factor'];
@@ -112,18 +124,21 @@ class DepotHoldingPriceComparison
 
             if ($source === 'eodhd_eod') {
                 $ratio *= $factor;
-            } elseif (! $this->fetchedAfter($previous, $event['split_at']) || ! $this->fetchedAfter($price, $event['split_at'])) {
-                // Older Yahoo rows may predate a retroactive split adjustment.
-                return [...$result, 'comparison_status' => 'split_unverified'];
             }
 
-            if ($adjustedRatio !== null && abs($adjustedRatio / $ratio - 1) >= 0.20) {
+            if ($adjustedRatio !== null && $this->sameVintage($price, $previous)
+                && ! $result['dividend_event'] && abs($adjustedRatio / $ratio - 1) >= 0.10) {
                 return [...$result, 'comparison_status' => 'split_unverified'];
             }
-        } elseif (($adjustedRatio !== null && abs($adjustedRatio / $rawRatio - 1) >= 0.20)
-            || ($adjustedRatio === null && ($rawRatio <= 2 / 3 || $rawRatio >= 1.5))) {
-            // A large unexplained adjustment is not sufficient evidence for a split factor.
-            return [...$result, 'comparison_status' => 'adjustment_unverified'];
+        } else {
+            $adjustmentMismatch = $adjustedRatio !== null && abs($adjustedRatio / $rawRatio - 1) >= 0.10;
+            $largeMove = $rawRatio <= 2 / 3 || $rawRatio >= 1.5;
+            $corroborated = $adjustedRatio !== null && $this->sameVintage($price, $previous)
+                && abs($adjustedRatio / $rawRatio - 1) < 0.01;
+            if (($adjustmentMismatch && ! $result['dividend_event']) || ($largeMove && ! $corroborated && ! $result['dividend_event'])) {
+                // A price jump or adjustment ratio is not proof of a split.
+                return [...$result, 'comparison_status' => 'adjustment_unverified'];
+            }
         }
 
         return [...$result,
@@ -142,8 +157,54 @@ class DepotHoldingPriceComparison
         return (float) $price->adjusted_close / (float) $previous->adjusted_close;
     }
 
-    private function fetchedAfter(StockHoldingDailyPrice $price, int $timestamp): bool
+    /** @param array<string, array<string, mixed>> $events */
+    private function compatibleYahooVintage(StockHoldingDailyPrice $price, StockHoldingDailyPrice $previous, string $previousDate, array $events): bool
     {
-        return $price->fetched_at !== null && Carbon::parse($price->fetched_at, 'UTC')->timestamp >= $timestamp;
+        $currentFetch = $this->fetchedAt($price);
+        $previousFetch = $this->fetchedAt($previous);
+        foreach ($events as $date => $event) {
+            if ($date <= $previousDate || ! array_key_exists('split_factor', $event)) {
+                continue;
+            }
+
+            if ($event['split_factor'] === null || $currentFetch === null || $previousFetch === null) {
+                return false;
+            }
+
+            $timestamp = $event['split_at'];
+            $currentAfter = $currentFetch->timestamp >= $timestamp;
+            $previousAfter = $previousFetch->timestamp >= $timestamp;
+            if ($currentAfter !== $previousAfter || ($date <= $price->trading_date->toDateString() && ! $currentAfter)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function sameVintage(StockHoldingDailyPrice $price, StockHoldingDailyPrice $previous): bool
+    {
+        $currentFetch = $this->fetchedAt($price);
+        $previousFetch = $this->fetchedAt($previous);
+
+        return $currentFetch !== null && $previousFetch !== null && $currentFetch->equalTo($previousFetch);
+    }
+
+    public function fetchedAt(StockHoldingDailyPrice $price): ?Carbon
+    {
+        try {
+            // The central store uses UTC. Legacy daily rows record their update in app time.
+            if (array_key_exists('fetched_at', $price->getAttributes())) {
+                $fetchedAt = $price->getRawOriginal('fetched_at');
+
+                return $fetchedAt === null ? null : Carbon::parse($fetchedAt, 'UTC');
+            }
+
+            $updatedAt = $price->getRawOriginal('updated_at');
+
+            return $updatedAt === null ? null : Carbon::parse($updatedAt, config('app.timezone'))->utc();
+        } catch (Throwable) {
+            return null;
+        }
     }
 }

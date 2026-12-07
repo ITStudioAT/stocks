@@ -7,13 +7,12 @@ use App\Models\DepotTransaction;
 use App\Models\StockHolding;
 use App\Models\StockHoldingDailyPrice;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Collection;
 
 class DepotHoldingHistory
 {
     public function __construct(
         private DepotBalanceHistory $balanceHistory,
-        private FreeTradingCalendar $calendar,
+        private DepotHoldingTradingCalendar $calendar,
         private DepotHoldingPriceComparison $comparison,
     ) {}
 
@@ -31,7 +30,7 @@ class DepotHoldingHistory
         // A booking date is the depot's civil date, not a market-data timestamp.
         $startedOn = ($lots[0]['booked_at'] ?? null)?->toDateString();
         $result = ['started_on' => $startedOn, 'currency' => $holding->currency, 'prices' => [],
-            'missing_dates' => [], 'calendar_complete' => true];
+            'missing_dates' => [], 'calendar_complete' => true, 'ledger_review_dates' => []];
 
         if ($startedOn === null || blank($holding->currency)) {
             return $result;
@@ -41,22 +40,30 @@ class DepotHoldingHistory
         $firstDate = Carbon::parse($startedOn, $timezone);
         $today = now($timezone)->startOfDay();
         $referenceDate = $this->calendar->previousDay($holding, $firstDate)?->toDateString() ?? $startedOn;
+        $central = MarketPriceStore::enabled();
         $records = $holding->dailyPrices()
             ->where('currency', $holding->currency)
             ->whereBetween('trading_date', [$referenceDate, $today->toDateString()])
             ->where('close', '>', 0)
             ->where(fn ($query) => $query->whereNull('raw_payload->quarantined')->orWhere('raw_payload->quarantined', false))
-            ->when(MarketPriceStore::enabled(), fn ($query) => $query
-                ->where('adjustment_basis', 'unadjusted')
+            ->when($central, fn ($query) => $query
+                ->where(fn ($query) => $query->where('adjustment_basis', 'unadjusted')
+                    ->orWhere(fn ($query) => $query->where('source_key', 'yahoo_daily')->where('adjustment_basis', 'split_adjusted')))
                 ->where('record_kind', 'bar')
                 ->whereIn('price_type', ['ohlc', 'historical_eod', 'official_close']))
+            ->whereIn('source_key', ['eodhd_eod', 'yahoo_daily'])
             ->orderByDesc('trading_date')
             ->orderByRaw("CASE WHEN source_key = 'eodhd_eod' THEN 0 WHEN source_key = 'yahoo_daily' THEN 1 ELSE 2 END")
             ->orderByDesc('id')
-            ->get()
-            ->filter(fn (StockHoldingDailyPrice $price): bool => $this->eligibleDate($holding, Carbon::parse($price->trading_date->toDateString(), $timezone), $today));
+            ->get(['id', 'trading_date', 'close', 'adjusted_close', 'source_key', 'source_name', 'raw_payload', 'updated_at',
+                ...($central ? ['fetched_at'] : [])])
+            ->filter(fn (StockHoldingDailyPrice $price): bool => $this->eligibleDate($holding, $price, $timezone, $today));
 
         $events = $this->comparison->events($records, $timezone);
+        $result['ledger_review_dates'] = array_values(array_filter(array_keys($events),
+            fn (string $date): bool => $date >= $startedOn && $date <= $today->toDateString() && array_key_exists('split_factor', $events[$date])));
+        sort($result['ledger_review_dates']);
+        $recordsByDay = $records->groupBy(fn (StockHoldingDailyPrice $price): string => $price->trading_date->toDateString());
         $dailyPrices = $records
             ->unique(fn (StockHoldingDailyPrice $price): string => $price->trading_date->toDateString())
             ->keyBy(fn (StockHoldingDailyPrice $price): string => $price->trading_date->toDateString());
@@ -69,8 +76,8 @@ class DepotHoldingHistory
             }
 
             $date = $day->toDateString();
-            if ($this->calendar->session($holding, $day) !== null
-                && ($day->lt($today) || $this->calendar->sessionHasSettled($holding, $date))
+            if ($this->calendar->isTradingDate($holding, $day) === true
+                && ($day->lt($today) || $this->calendar->sessionHasSettled($holding, $day))
                 && ! $dailyPrices->has($date)) {
                 $result['missing_dates'][] = $date;
             }
@@ -84,8 +91,9 @@ class DepotHoldingHistory
             $day = Carbon::parse($date, $timezone);
             $previousDate = $this->calendar->coversDate($holding, $day)
                 ? $this->calendar->previousDay($holding, $day)?->toDateString() : null;
-            $previous = $previousDate === null ? null : $dailyPrices->get($previousDate);
-            $comparison = $this->comparison->compare($price, $previous, $previousDate, $events[$date] ?? []);
+            $previous = $previousDate === null ? null : $recordsByDay->get($previousDate)?->firstWhere('source_key', $price->source_key);
+            $previous ??= $previousDate === null ? null : $dailyPrices->get($previousDate);
+            $comparison = $this->comparison->compare($price, $previous, $previousDate, $events);
             $result['prices'][] = [
                 'trading_date' => $date,
                 'close' => $price->close,
@@ -95,6 +103,8 @@ class DepotHoldingHistory
                 'previous_close' => $previous?->close,
                 'previous_source_key' => $previous?->source_key,
                 'previous_source_markers' => MarketDataProvenance::forRecord($previous),
+                'close_status' => $this->calendar->sessionClose($holding, $day) !== null && $this->comparison->fetchedAt($price) !== null
+                    ? 'stored_after_session' : 'stored_historical',
                 ...$comparison,
             ];
         }
@@ -102,12 +112,24 @@ class DepotHoldingHistory
         return $result;
     }
 
-    private function eligibleDate(StockHolding $holding, Carbon $day, Carbon $today): bool
+    private function eligibleDate(StockHolding $holding, StockHoldingDailyPrice $price, string $timezone, Carbon $today): bool
     {
-        if ($day->gte($today)) {
-            return $this->calendar->sessionHasSettled($holding, $day->toDateString());
+        $day = Carbon::parse($price->trading_date->toDateString(), $timezone);
+        $trading = $this->calendar->isTradingDate($holding, $day);
+        if ($trading === false) {
+            return false;
         }
 
-        return ! $this->calendar->coversDate($holding, $day) || $this->calendar->session($holding, $day) !== null;
+        $close = $this->calendar->sessionClose($holding, $day);
+        $fetchedAt = $this->comparison->fetchedAt($price);
+        if ($close !== null && $fetchedAt !== null && $fetchedAt->lt($close)) {
+            return false;
+        }
+
+        if ($day->gte($today)) {
+            return $fetchedAt !== null && $this->calendar->sessionHasSettled($holding, $day);
+        }
+
+        return true;
     }
 }

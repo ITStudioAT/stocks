@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Depot;
 use App\Models\DepotTransaction;
 use App\Models\StockHolding;
+use Brick\Math\BigDecimal;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -21,9 +22,9 @@ class DepotBalanceHistory
         $lots = [];
 
         foreach ($transactions as $transaction) {
-            $transactionPieces = (float) $transaction->pieces;
+            $transactionPieces = BigDecimal::of($transaction->pieces ?? '0');
 
-            if ($transactionPieces <= 0) {
+            if (! $transactionPieces->isPositive()) {
                 continue;
             }
 
@@ -40,25 +41,25 @@ class DepotBalanceHistory
             $piecesToSell = $transactionPieces;
 
             foreach ($lots as $index => $lot) {
-                if ($piecesToSell <= 0) {
+                if (! $piecesToSell->isPositive()) {
                     break;
                 }
 
-                $consumedPieces = min($lot['pieces'], $piecesToSell);
-                $consumedRatio = $consumedPieces / $lot['pieces'];
+                $consumedPieces = $lot['pieces']->compareTo($piecesToSell) <= 0 ? $lot['pieces'] : $piecesToSell;
+                $consumedRatio = (float) (string) $consumedPieces / (float) (string) $lot['pieces'];
 
-                $lots[$index]['pieces'] = $lot['pieces'] - $consumedPieces;
+                $lots[$index]['pieces'] = $lot['pieces']->minus($consumedPieces);
                 $lots[$index]['total_amount'] = $lot['total_amount'] - ($lot['total_amount'] * $consumedRatio);
-                $piecesToSell -= $consumedPieces;
+                $piecesToSell = $piecesToSell->minus($consumedPieces);
             }
 
             $lots = array_values(array_filter(
                 $lots,
-                fn (array $lot): bool => $lot['pieces'] > 0.000000004,
+                fn (array $lot): bool => $lot['pieces']->isPositive(),
             ));
         }
 
-        return $lots;
+        return array_map(fn (array $lot): array => [...$lot, 'pieces' => (float) (string) $lot['pieces']], $lots);
     }
 
     public function performanceAccountBalanceAt(Depot $depot, Carbon $cutoff, ?array &$sourceMarkers = null, ?bool $freeOnly = null): ?float

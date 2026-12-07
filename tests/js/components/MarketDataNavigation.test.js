@@ -76,6 +76,36 @@ describe('depot position history', () => {
         expect(toggle.attributes('aria-expanded')).toBe('false');
     });
 
+    it.each([
+        [1440, '.desktop-depot-stocks-table'],
+        [390, '.mobile-depot-stocks'],
+    ])('distinguishes price performance, source changes and split warnings at width %i', async (width, selector) => {
+        await renderPage('/admin/menu/depot/overview', width, (response, path) => (
+            path === '/admin/active-depot/1/holdings/1/history' ? {
+                started_on: '2026-11-02', currency: 'EUR', calendar_complete: false,
+                missing_dates: ['2026-11-03'], ledger_review_dates: ['2026-11-05'],
+                prices: [
+                    { trading_date: '2026-11-06', close: '50.00', change_percent: null, comparison_status: 'source_mismatch',
+                        source_key: 'yahoo_daily', previous_source_key: 'eodhd_eod', previous_trading_date: '2026-11-05',
+                        previous_close: '100.00', close_basis: 'split_adjusted', source_markers: ['free'] },
+                    { trading_date: '2026-11-05', close: '100.00', change_percent: -3, dividend_event: true,
+                        comparison_status: 'ok', source_markers: ['EODHD'] },
+                ],
+            } : response
+        ));
+        const region = wrapper.get(selector);
+        await region.get('.depot-holding-history-toggle').trigger('click');
+        await flushPromises();
+        const details = region.get('.depot-holding-history');
+        expect(details.text()).toContain('keine persönliche Anlageperformance');
+        expect(details.text()).toContain('Handelskalender nicht vollständig verifiziert');
+        expect(details.text()).toContain('1 fehlende Handelstage');
+        expect(details.text()).toContain('Depotbuchungen und Stückzahlen prüfen');
+        expect(details.text()).toContain('Unterschiedliche Datenanbieter');
+        expect(details.text()).toContain('Dividendenereignis');
+        expect(details.text()).toContain('-3.00%');
+    });
+
     it('can retry a failed history request and shows when no courses are stored', async () => {
         let requests = 0;
         await renderPage('/admin/menu/depot/overview', 1440, (response, path) => {
