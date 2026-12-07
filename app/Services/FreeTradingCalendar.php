@@ -36,6 +36,7 @@ class FreeTradingCalendar
         if ($timezone === null) {
             return null;
         }
+
         return $this->sessionInTimezone($timezone, $date);
     }
 
