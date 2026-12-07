@@ -1,4 +1,4 @@
-name: Isolated dependency audit repair
+name: Isolated depot release validation
 
 on:
   push:
@@ -9,30 +9,58 @@ permissions:
   contents: read
 
 jobs:
-  resolve:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: d249c074cb244d5fb659e2f3714a1621cdb4a7fd
           persist-credentials: false
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
         with:
           php-version: '8.4'
           coverage: none
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - run: composer install --prefer-dist --no-interaction --no-progress
+      - name: Identify PHPUnit warnings
+        run: vendor/bin/phpunit tests/Feature/DepotHoldingHistoryTest.php --display-warnings --display-phpunit-warnings
+      - name: Verify isolated test environment
+        run: |
+          test ! -e .env
+          touch .env
+          vendor/bin/phpunit tests/Feature/DepotHoldingHistoryTest.php --display-warnings --display-phpunit-warnings
+      - name: Apply project PHP formatting to changed files
+        run: |
+          vendor/bin/pint --format agent app/Services/DepotHoldingHistory.php app/Services/DepotHoldingPriceComparison.php app/Services/DepotHoldingTradingCalendar.php app/Services/DepotBalanceHistory.php app/Services/FreeTradingCalendar.php config/services.php config/stocks.php tests/Feature/DepotHoldingHistoryTest.php
+          echo STOCKS_FORMAT_PATCH_BEGIN
+          git -c color.ui=never diff --no-ext-diff -- app/Services config tests/Feature/DepotHoldingHistoryTest.php
+          echo STOCKS_FORMAT_PATCH_END
+  mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          node-version: 22
-      - name: Resolve vulnerable locked packages without changing manifests
+          ref: d249c074cb244d5fb659e2f3714a1621cdb4a7fd
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql
+          coverage: none
+      - run: composer install --prefer-dist --no-interaction --no-progress
+      - name: Prepare disposable local MySQL database
         run: |
-          composer update 'laravel/framework:13.44.*' 'symfony/http-client:8.1.*' 'symfony/http-kernel:8.1.*' 'symfony/mailer:8.1.*' 'symfony/routing:8.1.*' --with-all-dependencies --minimal-changes --no-install --no-scripts --no-plugins --no-interaction --no-progress
-          npm audit fix --package-lock-only --ignore-scripts --no-fund
-          git diff --exit-code -- composer.json package.json
-          composer audit --locked
-          npm audit --package-lock-only
-      - name: Report only generated lockfile changes
-        run: |
-          echo STOCKS_LOCK_PATCH_BEGIN
-          git -c color.ui=never diff --no-ext-diff --no-renames -- composer.lock package-lock.json
-          echo STOCKS_LOCK_PATCH_END
-          git diff --stat -- composer.lock package-lock.json
+          sudo systemctl start mysql
+          sudo mysql -uroot -proot -e "CREATE DATABASE stocks_v2_test_ci; CREATE USER 'stocks_ci'@'localhost' IDENTIFIED BY 'disposable-ci-only'; GRANT ALL PRIVILEGES ON stocks_v2_test_ci.* TO 'stocks_ci'@'localhost';"
+          touch .env
+      - name: Verify depot tests on local MySQL
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_DATABASE: stocks_v2_test_ci
+          DB_USERNAME: stocks_ci
+          DB_PASSWORD: disposable-ci-only
+          DB_URL: ''
+        run: vendor/bin/phpunit tests/Feature/DepotHoldingHistoryTest.php --display-warnings
