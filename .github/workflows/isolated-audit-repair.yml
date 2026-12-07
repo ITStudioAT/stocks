@@ -1,4 +1,4 @@
-name: Isolated depot release validation
+name: Prepare verified GKStocks 2.0.6 release
 
 on:
   push:
@@ -9,29 +9,91 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  php:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: d249c074cb244d5fb659e2f3714a1621cdb4a7fd
+          ref: cc75a995aacd530e9c4eb61e6c072cf397a2f62b
           persist-credentials: false
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
         with:
           php-version: '8.4'
           coverage: none
+      - run: composer audit --locked
       - run: composer install --prefer-dist --no-interaction --no-progress
-      - name: Identify PHPUnit warnings
-        run: vendor/bin/phpunit tests/Feature/DepotHoldingHistoryTest.php --display-warnings --display-phpunit-notices --display-deprecations --display-phpunit-deprecations
-      - name: Verify isolated test environment
+      - run: composer check-platform-reqs --no-interaction
+      - run: php scripts/check-encoding.php
+      - name: Run full PHPUnit suite with warning failures enabled
         run: |
-          test ! -e .env
           touch .env
-          vendor/bin/phpunit tests/Feature/DepotHoldingHistoryTest.php --display-warnings --display-phpunit-notices --display-deprecations --display-phpunit-deprecations
-      - name: Apply project PHP formatting to changed files
+          vendor/bin/phpunit --display-warnings --display-deprecations --fail-on-warning --fail-on-phpunit-warning --fail-on-deprecation
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: cc75a995aacd530e9c4eb61e6c072cf397a2f62b
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          coverage: none
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-fund
+      - run: npm audit
+      - run: npm run test:frontend
+      - run: npm run build
+      - name: Generate exact commit-bound release
         run: |
-          vendor/bin/pint --format agent app/Services/DepotHoldingHistory.php app/Services/DepotHoldingPriceComparison.php app/Services/DepotHoldingTradingCalendar.php app/Services/DepotBalanceHistory.php app/Services/FreeTradingCalendar.php config/services.php config/stocks.php tests/Feature/DepotHoldingHistoryTest.php
-          echo STOCKS_FORMAT_PATCH_BEGIN
-          git -c color.ui=never diff --no-ext-diff -- app/Services config tests/Feature/DepotHoldingHistoryTest.php
-          echo STOCKS_FORMAT_PATCH_END
+          php scripts/frontend-release.php create cc75a995aacd530e9c4eb61e6c072cf397a2f62b
+          php scripts/frontend-release.php verify cc75a995aacd530e9c4eb61e6c072cf397a2f62b
+          php scripts/frontend-release.php verify-build cc75a995aacd530e9c4eb61e6c072cf397a2f62b
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-gkstocks-2-0-6
+          path: |
+            deployment/frontend-build.tar.gz
+            deployment/frontend-build.sha256
+            deployment/source-commit
+            deployment/source-manifest.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-candidate:
+    needs: [php, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: cc75a995aacd530e9c4eb61e6c072cf397a2f62b
+          fetch-depth: 2
+          persist-credentials: true
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          coverage: none
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-gkstocks-2-0-6
+          path: deployment
+      - name: Verify and publish only to the feature branch
+        run: |
+          test "$(git rev-parse HEAD)" = "cc75a995aacd530e9c4eb61e6c072cf397a2f62b"
+          test "$(git ls-remote origin refs/heads/codex/fix-depot-holding-history | cut -f1)" = "cc75a995aacd530e9c4eb61e6c072cf397a2f62b"
+          php scripts/frontend-release.php verify cc75a995aacd530e9c4eb61e6c072cf397a2f62b
+          git add -f deployment/frontend-build.tar.gz deployment/frontend-build.sha256 deployment/source-commit deployment/source-manifest.sha256
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Build deployment release for cc75a995aacd530e9c4eb61e6c072cf397a2f62b'
+          php scripts/verify-release-commit.php
+          php scripts/frontend-release.php verify cc75a995aacd530e9c4eb61e6c072cf397a2f62b
+          git push origin HEAD:refs/heads/codex/fix-depot-holding-history
+          git rev-parse HEAD
