@@ -25,7 +25,7 @@ jobs:
           node-version: 22
       - name: Resolve vulnerable locked packages without changing manifests
         run: |
-          composer update laravel/framework symfony/http-client symfony/http-kernel symfony/mailer symfony/routing --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction --no-progress
+          composer update 'laravel/framework:13.44.*' 'symfony/http-client:8.1.*' 'symfony/http-kernel:8.1.*' 'symfony/mailer:8.1.*' 'symfony/routing:8.1.*' --with-all-dependencies --minimal-changes --no-install --no-scripts --no-plugins --no-interaction --no-progress
           npm audit fix --package-lock-only --ignore-scripts --no-fund
           git diff --exit-code -- composer.json package.json
           composer audit --locked
