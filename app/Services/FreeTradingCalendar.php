@@ -93,6 +93,18 @@ class FreeTradingCalendar
         return null;
     }
 
+    public function coversDate(StockHolding $holding, Carbon $date): bool
+    {
+        $timezone = $this->timezone($holding);
+        if ($timezone === null) {
+            return false;
+        }
+
+        $calendar = $timezone === 'America/New_York' ? self::UsHolidays : self::GermanHolidays;
+
+        return isset($calendar[$date->copy()->setTimezone($timezone)->year]);
+    }
+
     public function previousDay(StockHolding $holding, Carbon $reference): ?Carbon
     {
         $timezone = $this->timezone($holding);
@@ -113,8 +125,11 @@ class FreeTradingCalendar
         $date = $reference->copy()->setTimezone($timezone)->startOfDay()->subDay();
         $calendar = $timezone === 'America/New_York' ? self::UsHolidays : self::GermanHolidays;
 
+        $overrides = config('services.market_data.session_overrides.'.($timezone === 'America/New_York' ? 'US' : 'XETRA'), []);
         while (isset($calendar[$date->year])) {
-            if (! $date->isWeekend() && ! in_array($date->format('m-d'), $calendar[$date->year], true)) {
+            $day = $date->toDateString();
+            $closedByOverride = array_key_exists($day, $overrides) && $overrides[$day] === null;
+            if (! $closedByOverride && ! $date->isWeekend() && ! in_array($date->format('m-d'), $calendar[$date->year], true)) {
                 return $date;
             }
 

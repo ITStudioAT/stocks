@@ -21,6 +21,23 @@ function formatDate(date) {
     return dateFormatter.format(new Date(date + 'T00:00:00Z'));
 }
 
+const comparisonMessages = {
+    missing_reference: 'Kurs des vorherigen Handelstags fehlt',
+    calendar_unknown: 'Handelskalender nicht verifiziert',
+    unsupported_source: 'Kursbereinigung der Datenquelle unbekannt',
+    source_mismatch: 'Unterschiedliche Datenanbieter; Vergleich nicht gesichert',
+    split_unverified: 'Split oder Kursbereinigung nicht eindeutig verifiziert',
+    adjustment_unverified: 'Kursbereinigung nicht eindeutig verifiziert',
+    split_adjusted: 'Splitbereinigte Kursänderung',
+    ok: 'Kursänderung ohne Dividenden, Gebühren oder Steuern',
+};
+
+function comparisonTitle(price) {
+    const explanation = comparisonMessages[price.comparison_status] ?? 'Kurs des vorherigen Handelstags fehlt';
+    const sources = [price.previous_source_key, price.source_key].filter(Boolean).join(' → ');
+    return sources ? explanation + ' · ' + sources : explanation;
+}
+
 function formatChange(change) {
     if (change === null) {
         return '–';
@@ -50,12 +67,17 @@ function formatChange(change) {
             Seit dem Kauf sind keine Schlusskurse gespeichert.
         </p>
         <template v-else>
+            <p class="text-caption text-medium-emphasis">Kursänderung zum vorherigen Handelstag, keine persönliche Anlageperformance. Yahoo-Kurse sind splitbereinigt.</p>
+            <p v-if="history.data.calendar_complete === false" class="text-caption text-medium-emphasis">Handelskalender nicht vollständig verifiziert.</p>
+            <p v-if="history.data.missing_dates?.length" class="text-caption text-medium-emphasis" :title="history.data.missing_dates.map(formatDate).join(', ')">
+                {{ history.data.missing_dates.length }} fehlende Handelstage
+            </p>
             <table class="depot-holding-history-prices" aria-label="Schlusskurse seit Kauf">
                 <thead>
                     <tr>
                         <th scope="col">Handelstag</th>
                         <th scope="col">Schlusskurs</th>
-                        <th scope="col">Zum Vortag</th>
+                        <th scope="col">Kursänderung</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -64,10 +86,13 @@ function formatChange(change) {
                         <td>
                             {{ formatPriceValue(price.close, history.data.currency, { showCurrency: true }) }}
                             <DataSourceMarkers :markers="price.source_markers" />
+                            <small v-if="price.close_basis === 'split_adjusted'" class="d-block text-medium-emphasis">splitbereinigt</small>
                         </td>
                         <td :class="{ 'text-success': price.change_percent > 0, 'text-error': price.change_percent < 0 }">
-                            <span v-if="price.change_percent === null" title="Kurs des vorherigen Handelstags fehlt">–</span>
-                            <template v-else>{{ formatChange(price.change_percent) }}</template>
+                            <span :title="comparisonTitle(price)">{{ formatChange(price.change_percent) }}</span>
+                            <small v-if="price.split_event" class="d-block text-medium-emphasis">{{ price.comparison_status === 'split_adjusted' ? 'Split bereinigt' : 'Split ungeklärt' }}</small>
+                            <small v-if="price.dividend_event" class="d-block text-medium-emphasis">Dividendenereignis</small>
+                            <small v-else-if="price.adjustment_difference" class="d-block text-medium-emphasis">Bereinigungsabweichung</small>
                         </td>
                     </tr>
                 </tbody>
