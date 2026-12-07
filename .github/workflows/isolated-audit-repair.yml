@@ -1,0 +1,38 @@
+name: Isolated dependency audit repair
+
+on:
+  push:
+    branches:
+      - codex/depot-audit-repair
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          coverage: none
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - name: Resolve vulnerable locked packages without changing manifests
+        run: |
+          composer update laravel/framework symfony/http-client symfony/http-kernel symfony/mailer symfony/routing --with-all-dependencies --no-install --no-scripts --no-plugins --no-interaction --no-progress
+          npm audit fix --package-lock-only --ignore-scripts --no-fund
+          git diff --exit-code -- composer.json package.json
+          composer audit --locked
+          npm audit --package-lock-only
+      - name: Report only generated lockfile changes
+        run: |
+          echo STOCKS_LOCK_PATCH_BEGIN
+          git -c color.ui=never diff --no-ext-diff --no-renames -- composer.lock package-lock.json
+          echo STOCKS_LOCK_PATCH_END
+          git diff --stat -- composer.lock package-lock.json
