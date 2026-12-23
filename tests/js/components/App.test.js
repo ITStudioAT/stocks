@@ -1434,6 +1434,7 @@ describe('App', () => {
         expect(wrapper.find('[aria-label="Dashboard"]').exists()).toBe(true);
         expect(wrapper.vm.menuItems.map((item) => item.key)).not.toContain('analyze');
         expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual([
+            '/admin/dashboard/bitstamp',
             '/admin/dashboard/performance',
             '/admin/dashboard/precious-metals',
             '/admin/dashboard/version',
@@ -6398,6 +6399,134 @@ describe('App', () => {
         expect(infoPage.findAll('.info-method-card')).toHaveLength(2);
         expect(fetchMock.mock.calls.filter(([path]) => path === '/admin/infos')).toHaveLength(infoRequestCount);
     });
+
+    it('opens the year archive deep link without an active depot and without loading transactions', async () => {
+        window.history.pushState({}, '', '/admin/menu/depot/year-archive');
+        const fetchMock = vi.fn((path) => {
+            if (path === '/admin/me') {
+                return Promise.resolve(jsonResponse({ user: { id: 1, name: 'Admin', roles: ['admin'] } }));
+            }
+            if (path === '/admin/depots/active') {
+                return Promise.resolve(jsonResponse({ depot: null }));
+            }
+            if (path === '/admin/depot-year-archive') {
+                return Promise.resolve(jsonResponse({
+                    depots: [{ id: 4, name: 'Archiv Depot', is_active: false }],
+                    current_year: 2026,
+                    can_manage: false,
+                }));
+            }
+            if (path === '/admin/depot-year-archive/4') {
+                return Promise.resolve(jsonResponse({
+                    years: [{ year: 2025, status: 'closed', retroactive: false, partial: false, latest_revision: 1 }],
+                }));
+            }
+            if (path === '/admin/depot-year-archive/4/2025') {
+                return Promise.resolve(jsonResponse({
+                    year: 2025,
+                    status: 'closed',
+                    retroactive: false,
+                    partial: false,
+                    review_suggested: false,
+                    revisions: [
+                        {
+                            revision: 1,
+                            approved_at: '2026-01-10T10:00:00+00:00',
+                            approved_by: null,
+                            reason: null,
+                            snapshot: {
+                                opening: { value: '1000.00', cash: '100.00', date: '2025-01-01', positions: [] },
+                                closing: { value: '1100.00', cash: '200.00', date: '2025-12-31', positions: [] },
+                                result_amount: '100.00',
+                                result_percent: '10.00',
+                                flows: { deposits: '0', withdrawals: '0', net: '0', dividends: '0', interest: '0', fees: '0', taxes: '0', broker_bonus: '0' },
+                                months: [],
+                                transactions: [],
+                                issues: [],
+                                method: 'archive',
+                            },
+                        },
+                    ],
+                    proposal: null,
+                }));
+            }
+
+            return Promise.resolve(jsonResponse({}));
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const wrapper = mountApp();
+        await flushPromises();
+
+        expect(window.location.pathname).toBe('/admin/menu/depot/year-archive');
+        expect(wrapper.vm.activeSection).toBe('depot');
+        expect(wrapper.vm.activeDepotSubsection).toBe('year-archive');
+        const archiveTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('Jahresarchiv'));
+        expect(archiveTab).toBeDefined();
+        expect(wrapper.get('.depot-year-archive').text()).toContain('Jahresarchiv');
+        expect(wrapper.get('.depot-year-archive').text()).toContain('1,100.00 EUR');
+        expect(fetchMock.mock.calls.some(([path]) => path === '/admin/depot-transactions')).toBe(false);
+        expect(fetchMock.mock.calls.some(([path]) => String(path).startsWith('/admin/watchlist/holdings'))).toBe(false);
+    });
+
+    it('navigates between the Jahresarchiv tab and the overview tab via current year without activating a depot', async () => {
+        window.history.pushState({}, '', '/admin/menu/depot/overview');
+        const depot = { id: 1, name: 'Main depot', account_balance: '1000.00', is_active: true };
+        const fetchMock = vi.fn((path, options = {}) => {
+            if (path === '/admin/me') {
+                return Promise.resolve(jsonResponse({ user: { id: 1, roles: ['admin'] } }));
+            }
+            if (path === '/admin/depots/active') {
+                return Promise.resolve(jsonResponse({ depot }));
+            }
+            if (path === '/admin/depot-year-archive') {
+                return Promise.resolve(jsonResponse({
+                    depots: [depot],
+                    current_year: 2026,
+                    can_manage: true,
+                }));
+            }
+            if (path === '/admin/depot-year-archive/1') {
+                return Promise.resolve(jsonResponse({
+                    years: [{ year: 2026, status: 'current', retroactive: false, partial: false, latest_revision: null }],
+                }));
+            }
+            if (path === '/admin/depot-transactions') {
+                return Promise.resolve(jsonResponse({
+                    transactions: [],
+                    depot_holdings: [],
+                    depot_valuations: {},
+                    depot_performance_series: [],
+                }));
+            }
+            if (String(path).startsWith('/admin/watchlist/holdings')) {
+                return Promise.resolve(jsonResponse({ holdings: [] }));
+            }
+
+            return Promise.resolve(jsonResponse({}));
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const wrapper = mountApp();
+        await flushPromises();
+
+        const archiveTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('Jahresarchiv'));
+        await archiveTab.trigger('click');
+        await flushPromises();
+
+        expect(window.location.pathname).toBe('/admin/menu/depot/year-archive');
+        expect(wrapper.get('.depot-year-archive').text()).toContain('noch kein abgeschlossener');
+        expect(wrapper.get('.depot-year-archive').text()).toContain('Aktuelle Auswertung im aktiven Depot');
+
+        const currentButton = wrapper.findAll('button')
+            .find((button) => button.text().includes('Aktuelle Auswertung im aktiven Depot'));
+        await currentButton.trigger('click');
+        await flushPromises();
+
+        expect(window.location.pathname).toBe('/admin/menu/depot/overview');
+        expect(wrapper.vm.activeDepotSubsection).toBe('overview');
+        expect(fetchMock.mock.calls.every(([, options]) => (options?.method ?? 'GET') === 'GET')).toBe(true);
+    });
 });
 
 describe('DashboardPreciousMetals', () => {
@@ -6544,7 +6673,9 @@ describe('DashboardPreciousMetals', () => {
         const metalsCard = wrapper.get('.dashboard-precious-metals-card');
         const performanceSection = wrapper.get('.dashboard-performance-section').element;
         expect(versionCard.nextElementSibling).toBe(performanceSection);
-        expect(performanceSection.nextElementSibling).toBe(metalsCard.element);
+        const assetsGrid = wrapper.get('.dashboard-assets-grid');
+        expect(performanceSection.nextElementSibling).toBe(assetsGrid.element);
+        expect(assetsGrid.get('.dashboard-precious-metals-card').element).toBe(metalsCard.element);
         expect(metalsCard.get('[data-testid="precious-metal-XAU"]').text()).toContain('4.123,46\u00A0€');
 
         let resolveReload;

@@ -13,7 +13,10 @@ use Illuminate\Support\Collection;
 
 class DepotStockPeriodSummary
 {
-    public function __construct(private StockPreviousCloseResolver $previousCloseResolver) {}
+    public function __construct(
+        private StockPreviousCloseResolver $previousCloseResolver,
+        private DepotYearArchive $yearArchive,
+    ) {}
 
     /**
      * @return array{
@@ -81,24 +84,32 @@ class DepotStockPeriodSummary
         }
         $openingSources = [];
         $closingSources = [];
-        $openingPriceByHoldingId = $definition['start'] === null
-            ? collect()
-            : $this->historicalPriceByHoldingId($statesByHoldingId->keys(), $definition['start']->copy()->subSecond(), $openingSources);
+        $yearOpening = $definition['period'] === 'actual-year' ? $this->yearArchive->currentOpening($depot, $definition['year']) : null;
+        $yearPositions = $yearOpening === null ? null : collect($yearOpening['positions'])->keyBy('holding_id');
+        $openingPriceByHoldingId = match (true) {
+            $yearPositions !== null => $yearPositions->pluck('price', 'holding_id'),
+            $definition['start'] === null => collect(),
+            default => $this->historicalPriceByHoldingId($statesByHoldingId->keys(), $definition['start']->copy()->subSecond(), $openingSources),
+        };
+        if ($yearPositions !== null) {
+            $openingSources = $yearPositions->pluck('source_markers', 'holding_id')->all();
+        }
         $closingPriceByHoldingId = $definition['uses_current_price']
             ? collect()
             : $this->historicalPriceByHoldingId($statesByHoldingId->keys(), $definition['cutoff'], $closingSources);
 
         return $holdings
-            ->map(fn (StockHolding $holding): array => $this->stockPayload(
-                holding: $holding,
-                state: $statesByHoldingId->get($holding->id),
-                openingPrice: $openingPriceByHoldingId->get($holding->id),
-                closingPrice: $definition['uses_current_price']
-                    ? $this->currentPrice($holding)
-                    : $closingPriceByHoldingId->get($holding->id),
-                openingSources: $openingSources[$holding->id] ?? [],
-                closingSources: $definition['uses_current_price'] ? $this->currentPriceSources($holding) : ($closingSources[$holding->id] ?? []),
-            ))
+            ->map(function (StockHolding $holding) use ($definition, $yearPositions, $statesByHoldingId, $openingPriceByHoldingId, $closingPriceByHoldingId, $openingSources, $closingSources): array {
+                if ($yearPositions === null) {
+                    $price = $definition['uses_current_price'] ? $this->currentPrice($holding) : $closingPriceByHoldingId->get($holding->id);
+                    $sources = $definition['uses_current_price'] ? $this->currentPriceSources($holding) : ($closingSources[$holding->id] ?? []);
+                } else {
+                    [$price, $sources] = $this->currentYearPrice($holding, $definition['start'], $yearPositions->get($holding->id));
+                }
+
+                return $this->stockPayload($holding, $statesByHoldingId->get($holding->id), $openingPriceByHoldingId->get($holding->id),
+                    $price, $openingSources[$holding->id] ?? [], $sources);
+            })
             ->values()
             ->all();
     }
@@ -316,6 +327,17 @@ class DepotStockPeriodSummary
     private function currentPrice(StockHolding $holding): ?string
     {
         return $this->previousCloseResolver->latestPrice($holding);
+    }
+
+    /** @param array<string, mixed>|null $reference @return array{?string, list<string>} */
+    private function currentYearPrice(StockHolding $holding, Carbon $start, ?array $reference): array
+    {
+        $observation = $this->previousCloseResolver->latestObservation($holding);
+        if (($this->previousCloseResolver->tradingDateOf($holding, $observation) ?? '') >= $start->toDateString()) {
+            return [(string) ($observation->price ?? $observation->close), MarketDataProvenance::forRecord($observation)];
+        }
+
+        return [$reference['price'] ?? null, $reference['source_markers'] ?? []];
     }
 
     /**

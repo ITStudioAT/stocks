@@ -5,6 +5,7 @@ use App\Http\Controllers\AdminAnalysisTrendsController;
 use App\Http\Controllers\AdminAuthController;
 use App\Http\Controllers\AdminCloudwaysController;
 use App\Http\Controllers\AdminCloudwaysOperationController;
+use App\Http\Controllers\AdminDashboardBitstampController;
 use App\Http\Controllers\AdminDashboardMarketDataTestController;
 use App\Http\Controllers\AdminDashboardPreciousMetalsController;
 use App\Http\Controllers\AdminDashboardVersionController;
@@ -13,6 +14,7 @@ use App\Http\Controllers\AdminDepotController;
 use App\Http\Controllers\AdminDepotHoldingController;
 use App\Http\Controllers\AdminDepotStockPeriodController;
 use App\Http\Controllers\AdminDepotTransactionController;
+use App\Http\Controllers\AdminDepotYearArchiveController;
 use App\Http\Controllers\AdminHistoricalPriceRowsController;
 use App\Http\Controllers\AdminIndexWatchItemController;
 use App\Http\Controllers\AdminInfoController;
@@ -107,6 +109,7 @@ Route::middleware(['auth', 'auth.session', 'role:admin|super_admin'])->group(fun
         ->name('admin.menu');
     Route::get('/admin/me', [AdminAuthController::class, 'me'])->name('admin.me');
     Route::get('/admin/dashboard/version', [AdminDashboardVersionController::class, 'show'])->name('admin.dashboard.version.show');
+    Route::get('/admin/dashboard/bitstamp', [AdminDashboardBitstampController::class, 'show'])->name('admin.dashboard.bitstamp.show');
     Route::get('/admin/dashboard/precious-metals', [AdminDashboardPreciousMetalsController::class, 'show'])->name('admin.dashboard.preciousMetals.show');
     Route::get('/admin/dashboard/performance', [AdminDepotTransactionController::class, 'dailyPerformance'])->name('admin.dashboard.performance.show');
     Route::post('/admin/dashboard/performance/repair', [AdminDepotTransactionController::class, 'repairPerformance'])
@@ -124,6 +127,15 @@ Route::middleware(['auth', 'auth.session', 'role:admin|super_admin'])->group(fun
     Route::get('/admin/infos', [AdminInfoController::class, 'show'])->name('admin.infos.show');
     Route::get('/admin/depots', [AdminDepotController::class, 'index'])->name('admin.depots.index');
     Route::get('/admin/depots/active', [AdminDepotController::class, 'active'])->name('admin.depots.active');
+    Route::prefix('/admin/depot-year-archive')->name('admin.depotYearArchive.')->controller(AdminDepotYearArchiveController::class)->group(function (): void {
+        Route::get('/', 'index')->name('index');
+        Route::get('/{depot}', 'years')->whereNumber('depot')->name('years');
+        Route::get('/{depot}/{year}', 'show')->where(['depot' => '[0-9]+', 'year' => '[1-9][0-9]{3}'])->name('show');
+        Route::middleware(['role:super_admin', 'throttle:admin.costly-operation'])->group(function (): void {
+            Route::post('/{depot}/{year}/prepare', 'prepare')->where(['depot' => '[0-9]+', 'year' => '[1-9][0-9]{3}'])->name('prepare');
+            Route::post('/{depot}/{year}/approve', 'approve')->where(['depot' => '[0-9]+', 'year' => '[1-9][0-9]{3}'])->name('approve');
+        });
+    });
     Route::get('/admin/price-refresh-settings', [AdminPriceRefreshSettingsController::class, 'show'])->name('admin.price-refresh-settings.show');
     Route::patch('/admin/price-refresh-settings', [AdminPriceRefreshSettingsController::class, 'update'])
         ->middleware('throttle:admin.costly-operation')

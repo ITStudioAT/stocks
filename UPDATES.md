@@ -1,3 +1,13 @@
+## 2.0.8
+
+### Dashboard
+
+- Neben den Edelmetallen zeigt eine Bitstamp-Karte den in Euro bewerteten Gesamtbestand aus Haupt- und Unterkonto mit Abfragezeitpunkt.
+
+### Depot
+
+- Das Jahresarchiv bereitet nach dem Jahreswechsel einen Abschlussentwurf aus den vorhandenen Buchungen und Stichtagskursen vor. Datenlücken werden gekennzeichnet; die Freigabe erfolgt manuell.
+
 ## 2.0.7
 
 ### Dashboard

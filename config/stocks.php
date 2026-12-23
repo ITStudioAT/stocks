@@ -3,7 +3,7 @@
 return [
 
     'name' => 'GKStocks',
-    'version' => '2.0.7',
+    'version' => '2.0.8',
 
     'protected_admin' => [
         'email' => env('SUPER_ADMIN_EMAIL'),

@@ -7,6 +7,7 @@ import { useDepotStore } from './stores/depots';
 import { useRoleStore } from './stores/roles';
 import { useUserStore } from './stores/users';
 import { formatAdaptiveNumber, formatPriceValue, hasPriceValue } from './utils/numberFormatters';
+import { isValidDashboardBitstamp } from './utils/dashboardBitstamp';
 import HoldingPriceReload from './HoldingPriceReload.vue';
 import AnalysisPriceHistory from './AnalysisPriceHistory.vue';
 import DepotHoldingHistory from './DepotHoldingHistory.vue';
@@ -15,6 +16,8 @@ import DataSourceMarkers from './DataSourceMarkers.vue';
 import PerformanceConsistency from './PerformanceConsistency.vue';
 import CloudwaysSynchronization from './CloudwaysSynchronization.vue';
 import DashboardPreciousMetals from './DashboardPreciousMetals.vue';
+import DashboardBitstamp from './DashboardBitstamp.vue';
+import DepotYearArchive from './DepotYearArchive.vue';
 import { marketDataDisplayText, marketDataMarkers, marketDataSourceText, mergeMarketDataMarkers } from './utils/marketDataProvenance';
 const logoMarkUrl = '/images/gkstocks-logo-mark.png';
 const displayTimeZone = 'Europe/Vienna';
@@ -227,6 +230,9 @@ const dashboardVersionsError = ref('');
 const dashboardPreciousMetals = ref(null);
 const dashboardPreciousMetalsLoading = ref(false);
 const dashboardPreciousMetalsError = ref('');
+const dashboardBitstamp = ref(null);
+const dashboardBitstampLoading = ref(false);
+const dashboardBitstampError = ref('');
 const isDashboardReloading = ref(false);
 const dashboardPerformanceRepairKey = ref(null);
 const dashboardPerformanceRepairFeedback = ref(null);
@@ -557,6 +563,11 @@ const depotSubmenuItems = [
         label: 'All Stocks',
         icon: 'mdi-format-list-bulleted',
     },
+    {
+        key: 'year-archive',
+        label: 'Jahresarchiv',
+        icon: 'mdi-archive-outline',
+    },
 ];
 const depotStocksSubmenuItems = [
     {
@@ -836,6 +847,7 @@ watch(
 
         if (section === 'dashboard') {
             loadDashboardPreciousMetals();
+            loadDashboardBitstamp();
         }
 
         if (section === 'infos' && infoTables.value.length === 0 && infoMethods.value.length === 0) {
@@ -867,6 +879,10 @@ onMounted(async () => {
 
     await auth.loadUser();
     applyRouteFromPath();
+
+    if (activeSection.value === 'dashboard') {
+        loadDashboardBitstamp();
+    }
 
     await Promise.all([
         depotsStore.loadActiveDepot(),
@@ -1255,6 +1271,7 @@ async function refreshVisibleApplicationData() {
             loadDashboardVersions(),
             depotsStore.loadDashboardDailyPerformance(),
             loadDashboardPreciousMetals(),
+            loadDashboardBitstamp(),
         );
     }
 
@@ -1453,6 +1470,31 @@ async function loadDashboardPreciousMetals() {
     }
 }
 
+async function loadDashboardBitstamp() {
+    if (dashboardBitstampLoading.value) {
+        return;
+    }
+
+    dashboardBitstampLoading.value = true;
+
+    try {
+        const data = await request('/admin/dashboard/bitstamp');
+        if (!isValidDashboardBitstamp(data?.bitstamp)) {
+            throw new Error('Bitstamp-Wert konnte nicht geladen werden.');
+        }
+
+        dashboardBitstamp.value = {
+            value_eur: data.bitstamp.value_eur,
+            fetched_at: data.bitstamp.fetched_at,
+        };
+        dashboardBitstampError.value = '';
+    } catch (error) {
+        dashboardBitstampError.value = error.message || 'Bitstamp-Wert konnte nicht geladen werden.';
+    } finally {
+        dashboardBitstampLoading.value = false;
+    }
+}
+
 watch([activeSection, activeDepotSubsection, () => activeDepot.value?.id], closeDepotHoldingHistory);
 
 function closeDepotHoldingHistory() {
@@ -1531,6 +1573,31 @@ function navigateDepotSubsection(subsection) {
     if (subsection === 'all-stocks') {
         depotsStore.loadDepotStockPeriod(activeDepotStocksSubsection.value);
     }
+}
+
+function openCurrentDepotOverview() {
+    if (!activeDepot.value) {
+        return;
+    }
+
+    navigateDepotSubsection('overview');
+}
+
+function yearOpeningStatusNotice(performance) {
+    if (!performance) {
+        return '';
+    }
+
+    const notice = {
+        pending: 'Startwert in Prüfung',
+        provisional: 'Vorläufiger Startwert',
+    }[performance.opening_status] ?? '';
+
+    if (notice === '') {
+        return '';
+    }
+
+    return performance.year ? `${notice} · ${performance.year}` : notice;
 }
 
 function navigateDepotStocksSubsection(subsection) {
@@ -3505,6 +3572,31 @@ function formatDepotPerformanceChangePercent() {
 }
 
 function depotPerformanceResult() {
+    const valuation = depotValuations.value?.latest;
+    const yearOpeningStatus = valuation?.year_opening_status;
+
+    if (hasPriceValue(yearOpeningStatus)) {
+        if (yearOpeningStatus === 'pending') {
+            return null;
+        }
+
+        const amount = marketDataNumber(valuation.balance_change_amount);
+        const capital = marketDataNumber(valuation.year_net_capital);
+
+        if (!Number.isFinite(amount) || !Number.isFinite(capital)) {
+            return null;
+        }
+
+        return {
+            amount,
+            capital,
+            source_markers: mergeMarketDataMarkers(
+                marketDataMarkers(valuation, 'balance_change_amount'),
+                marketDataMarkers(valuation),
+            ),
+        };
+    }
+
     const series = [...(depotPerformanceSeries.value ?? [])].sort((first, second) => first.date.localeCompare(second.date));
     const first = series[0];
     const latest = series.at(-1);
@@ -3523,6 +3615,15 @@ function depotPerformanceResult() {
         capital: opening + flows,
         source_markers: marketDataMarkers([first, latest]),
     };
+}
+
+function depotYearOpeningStatusNotice() {
+    const status = selectedDepotValuation()?.year_opening_status;
+
+    return {
+        pending: 'Startwert in Prüfung',
+        provisional: 'Vorläufiger Startwert',
+    }[status] ?? '';
 }
 
 function depotBalanceChangeClass(value) {
@@ -6518,6 +6619,12 @@ function intradayBackfillScheduleFormFromSettings(settings) {
                                                 />
                                             </div>
                                             <div
+                                                v-if="card.key === 'year' && yearOpeningStatusNotice(card.performance)"
+                                                class="dashboard-year-opening-status"
+                                            >
+                                                {{ yearOpeningStatusNotice(card.performance) }}
+                                            </div>
+                                            <div
                                                 class="dashboard-performance-amount"
                                                 :class="dashboardPerformanceValueClass(card.performance)"
                                             >
@@ -6546,11 +6653,18 @@ function intradayBackfillScheduleFormFromSettings(settings) {
                                 </div>
                             </div>
 
-                            <DashboardPreciousMetals
-                                :quotes="dashboardPreciousMetals"
-                                :loading="dashboardPreciousMetalsLoading"
-                                :error="dashboardPreciousMetalsError"
-                            />
+                            <div class="dashboard-assets-grid mt-4 grid grid-cols-1 gap-4 min-[960px]:grid-cols-[2fr_1fr]">
+                                <DashboardPreciousMetals
+                                    :quotes="dashboardPreciousMetals"
+                                    :loading="dashboardPreciousMetalsLoading"
+                                    :error="dashboardPreciousMetalsError"
+                                />
+                                <DashboardBitstamp
+                                    :bitstamp="dashboardBitstamp"
+                                    :loading="dashboardBitstampLoading"
+                                    :error="dashboardBitstampError"
+                                />
+                            </div>
                         </div>
 
                         <div v-if="activeSection === 'stocks'" aria-label="Stocks dashboard">
@@ -8801,6 +8915,11 @@ function intradayBackfillScheduleFormFromSettings(settings) {
                             </v-tab>
                         </v-tabs>
 
+                        <DepotYearArchive
+                            v-if="activeDepotSubsection === 'year-archive'"
+                            @open-current="openCurrentDepotOverview"
+                        />
+
                         <template v-if="activeDepotSubsection === 'all-stocks'">
                             <section v-if="activeDepot" class="depot-year-stocks-section" aria-label="Depot stock period performance">
                                 <div class="mb-4">
@@ -8983,7 +9102,7 @@ function intradayBackfillScheduleFormFromSettings(settings) {
                             </section>
 
                             <section class="depot-balance-card">
-                                <h2>Aktuelles Jahr</h2>
+                                <h2>Aktuelles Jahr<span v-if="depotYearOpeningStatusNotice()" class="depot-year-opening-notice">{{ depotYearOpeningStatusNotice() }}</span></h2>
                                 <dl class="depot-balance-metrics">
                                     <div class="depot-balance-reference">
                                         <dt title="Eröffnungsstand plus Einzahlungen minus Auszahlungen">Basis 01.01. bereinigt</dt>
@@ -10132,6 +10251,22 @@ function intradayBackfillScheduleFormFromSettings(settings) {
     color: rgba(var(--v-theme-on-surface), 0.52);
     font-size: 0.65rem;
     margin-top: 2px;
+}
+
+.dashboard-year-opening-status {
+    color: rgb(var(--v-theme-warning));
+    font-size: 0.65rem;
+    font-weight: 600;
+    line-height: 1.3;
+    margin-top: 4px;
+}
+
+.depot-year-opening-notice {
+    color: rgb(var(--v-theme-warning));
+    font-size: 0.68rem;
+    font-weight: 500;
+    letter-spacing: normal;
+    margin-left: 8px;
 }
 
 .dashboard-performance-card-fetched-at {

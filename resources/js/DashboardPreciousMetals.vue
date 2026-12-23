@@ -74,7 +74,7 @@ function parseTimestamp(value) {
 <template>
     <v-card
         tag="section"
-        class="dashboard-precious-metals-card mt-4"
+        class="dashboard-precious-metals-card"
         flat
         border
         rounded="xl"

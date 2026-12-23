@@ -13,6 +13,8 @@ use App\Services\DashboardPerformanceRepair;
 use App\Services\DashboardPerformanceSnapshots;
 use App\Services\DepotBalanceHistory;
 use App\Services\DepotTransactionBooker;
+use App\Services\DepotYearArchive;
+use App\Services\DepotYearValuation;
 use App\Services\FreeTradingCalendar;
 use App\Services\MarketDataProvenance;
 use App\Services\MarketPriceStore;
@@ -37,6 +39,7 @@ class AdminDepotTransactionController extends Controller
         private StoredHistoricalPriceResolver $historicalPrices,
         private DepotBalanceHistory $balanceHistory,
         private DashboardPerformanceSnapshots $performanceSnapshots,
+        private DepotYearArchive $yearArchive,
     ) {}
 
     public function index(Request $request, UiPreferences $uiPreferences): JsonResponse
@@ -112,7 +115,7 @@ class AdminDepotTransactionController extends Controller
 
         return [
             'days' => $this->dailyPerformancePayloads($depot, $depotHoldings, $closing),
-            'sums' => $this->dashboardPerformanceSumPayloads($depot, $closing),
+            'sums' => $this->dashboardPerformanceSumPayloads($depot, $closing, $depotHoldings),
         ];
     }
 
@@ -373,7 +376,7 @@ class AdminDepotTransactionController extends Controller
         ];
     }
 
-    /** @return list<array{id: int, position_pieces: string, latest_price: ?string, latest_price_source_markers: list<string>, latest_price_fetched_at: ?string}> */
+    /** @return list<array<string, mixed>> */
     private function dashboardHoldings(Depot $depot): array
     {
         $positions = $depot->transactions()
@@ -398,8 +401,10 @@ class AdminDepotTransactionController extends Controller
 
             return [
                 'id' => $holding->id,
+                'currency' => $holding->currency,
                 'position_pieces' => $positions->get($holding->id),
                 'latest_price' => $price,
+                'latest_price_trading_date' => $this->stockPreviousCloseResolver->tradingDateOf($holding, $storedPrice),
                 'latest_price_source_markers' => $this->latestHoldingPriceSources($holding, $storedPrice, $price),
                 'latest_price_fetched_at' => $price === null ? null : $this->dashboardPriceFetchedAt($holding, $storedPrice),
             ];
@@ -813,20 +818,24 @@ class AdminDepotTransactionController extends Controller
         $cashBalance = (float) $depot->account_balance;
         $oneWeekStartCutoff = now()->startOfWeek()->subSecond();
         $monthStartCutoff = now()->startOfMonth()->subSecond();
-        $yearStartCutoff = now()->startOfYear()->endOfDay();
+        $yearOpening = $this->yearArchive->currentOpening($depot, DepotYearValuation::currentYear());
+        $yearStartCutoff = $yearOpening === null ? now()->startOfYear()->endOfDay() : now()->startOfYear()->subSecond();
         $weekBalance = $this->balanceHistory->performanceAccountBalanceAt($depot, $oneWeekStartCutoff, $weekSources, freeOnly: false);
         $monthBalance = $this->balanceHistory->performanceAccountBalanceAt($depot, $monthStartCutoff, $monthSources, freeOnly: false);
-        $yearBalance = $this->balanceHistory->performanceAccountBalanceAt($depot, $yearStartCutoff, $yearSources, freeOnly: false);
+        $yearBalance = $yearOpening === null
+            ? $this->balanceHistory->performanceAccountBalanceAt($depot, $yearStartCutoff, $yearSources, freeOnly: false)
+            : $yearOpening['value'];
 
         return [
             'cash_balance' => $cashBalance,
-            'cash_flow_summary' => $this->cashFlowSummary($depot, $cashBalance, now()->endOfDay()),
+            'cash_flow_summary' => $this->cashFlowSummary($depot, $cashBalance, now()->endOfDay(), $yearOpening === null ? null : $yearStartCutoff),
             'one_week_start_balance' => $weekBalance,
             'one_week_start_balance_source_markers' => $weekSources,
             'month_start_balance' => $monthBalance,
             'month_start_balance_source_markers' => $monthSources,
             'year_start_balance' => $yearBalance,
-            'year_start_balance_source_markers' => $yearSources,
+            'year_start_balance_source_markers' => $yearOpening['sources'] ?? $yearSources ?? [],
+            'year_opening' => $yearOpening,
             'one_week_external_cash_flow_amount' => $this->balanceHistory->externalCashFlowAfter($depot, $oneWeekStartCutoff),
             'month_external_cash_flow_amount' => $this->balanceHistory->externalCashFlowAfter($depot, $monthStartCutoff),
             'year_external_cash_flow_amount' => $this->balanceHistory->externalCashFlowAfter($depot, $yearStartCutoff),
@@ -862,8 +871,12 @@ class AdminDepotTransactionController extends Controller
             : ($previousDayChangeAmount / $previousDayPerformanceBaseline) * 100;
         $cashFlowSummary = $baselines['cash_flow_summary'];
         $yearStartBalance = $baselines['year_start_balance'];
+        $yearOpening = $baselines['year_opening'];
+        $annualClosing = $yearOpening !== null && $source === 'latest'
+            ? $this->currentYearClosing($depotHoldings, $cashBalance, $yearOpening)
+            : ['balance' => $currentBalance, 'source_markers' => $source === 'latest' ? $this->currentHoldingSources($depotHoldings) : []];
         $yearCapital = $yearStartBalance === null ? null : $yearStartBalance + $baselines['year_external_cash_flow_amount'];
-        $balanceChangeWithBrokerBonusAmount = $currentBalance === null || $yearCapital === null ? null : $currentBalance - $yearCapital;
+        $balanceChangeWithBrokerBonusAmount = $annualClosing['balance'] === null || $yearCapital === null ? null : $annualClosing['balance'] - $yearCapital;
         $balanceChangeAmount = $balanceChangeWithBrokerBonusAmount === null ? null : $balanceChangeWithBrokerBonusAmount - $baselines['year_broker_bonus_amount'];
         $oneWeekStartBalance = $baselines['one_week_start_balance'];
         $monthStartBalance = $baselines['month_start_balance'];
@@ -895,6 +908,7 @@ class AdminDepotTransactionController extends Controller
             'previous_day_change_amount' => $this->decimal($previousDayChangeAmount, 2),
             'previous_day_change_percent' => $this->decimal($previousDayChangePercent, 2),
             'year_start_balance' => $this->decimal($yearStartBalance, 2),
+            'year_opening_status' => $yearOpening['status'] ?? null,
             'year_net_capital' => $this->decimal($yearCapital, 2),
             'current_balance' => $this->decimal($currentBalance, 2),
             'balance_change_amount' => $this->decimal($balanceChangeAmount, 2),
@@ -918,7 +932,7 @@ class AdminDepotTransactionController extends Controller
             'one_week_change_percent' => $this->decimal($oneWeekChangePercent, 2),
         ];
         if ($currentBalance === null) {
-            foreach (['stock_balance', 'account_balance', 'current_balance', 'balance_change_amount', 'balance_change_percent', 'balance_change_with_broker_bonus_amount', 'balance_change_with_broker_bonus_percent', 'taxable_stock_gain_amount', 'previous_day_change_amount', 'previous_day_change_percent', 'month_change_amount', 'month_change_percent', 'one_week_change_amount', 'one_week_change_percent'] as $field) {
+            foreach (['stock_balance', 'account_balance', 'current_balance', 'taxable_stock_gain_amount', 'previous_day_change_amount', 'previous_day_change_percent', 'month_change_amount', 'month_change_percent', 'one_week_change_amount', 'one_week_change_percent'] as $field) {
                 $payload[$field] = null;
             }
         }
@@ -929,7 +943,7 @@ class AdminDepotTransactionController extends Controller
         }
         $payload['year_start_balance_source_markers'] = $baselines['year_start_balance_source_markers'];
         foreach (['balance_change_amount', 'balance_change_percent', 'balance_change_with_broker_bonus_amount', 'balance_change_with_broker_bonus_percent'] as $field) {
-            $payload[$field.'_source_markers'] = MarketDataProvenance::merge($currentSources, $baselines['year_start_balance_source_markers']);
+            $payload[$field.'_source_markers'] = MarketDataProvenance::merge($annualClosing['source_markers'], $baselines['year_start_balance_source_markers']);
         }
         foreach (['previous_day', 'one_week', 'month'] as $period) {
             $balanceField = $period === 'previous_day' ? 'previous_day_balance' : $period.'_start_balance';
@@ -977,7 +991,7 @@ class AdminDepotTransactionController extends Controller
     }
 
     /**
-     * @param  list<array{id: int, position_pieces: string, latest_price: ?string, latest_price_source_markers: list<string>, latest_price_fetched_at: ?string}>  $depotHoldings
+     * @param  list<array<string, mixed>>  $depotHoldings
      * @param  array{balance: ?float, source_markers: list<string>, latest_price_fetched_at: ?string}  $closing
      * @return array<int, array{date: string, is_live: bool, latest_price_fetched_at: ?string, account_balance: ?string, previous_balance: ?string, change_amount: ?string, change_percent: ?string}>
      */
@@ -1057,22 +1071,59 @@ class AdminDepotTransactionController extends Controller
 
     /**
      * @param  array{balance: ?float, source_markers: list<string>}  $closing
-     * @return list<array{period: string, source_markers: list<string>, change_amount: ?string, change_percent: ?string}>
+     * @param  list<array<string, mixed>>  $holdings
+     * @return list<array<string, mixed>>
      */
-    private function dashboardPerformanceSumPayloads(Depot $depot, array $closing): array
+    private function dashboardPerformanceSumPayloads(Depot $depot, array $closing, array $holdings): array
     {
         $today = now()->startOfDay();
         $weekOpening = $this->performanceSnapshots->periodOpening('week', $today);
         $monthOpening = $this->performanceSnapshots->periodOpening('month', $today);
         $yearOpening = $this->performanceSnapshots->periodOpening('year', $today);
+        $archiveOpening = $this->yearArchive->currentOpening($depot, $today->year);
+        $annual = $archiveOpening === null
+            ? $this->performanceSnapshots->periodPerformance($depot, 'year', $yearOpening, $today, $closing)
+            : [
+                ...$this->performanceSnapshots->periodPerformance($depot, 'year', $yearOpening->copy()->subDay(), $today,
+                    $this->currentYearClosing($holdings, (float) $depot->account_balance, $archiveOpening),
+                    ['balance' => $archiveOpening['value'], 'source_markers' => $archiveOpening['sources']]),
+                'year' => $today->year, 'opening_status' => $archiveOpening['status'],
+            ];
 
-        return array_map(fn (array $card): array => [...$card, 'repairable' => $card['change_amount'] === null], [
+        return array_map(fn (array $card): array => [
+            ...$card, 'repairable' => $card['change_amount'] === null && ! array_key_exists('opening_status', $card),
+        ], [
             $this->performanceSnapshots->periodPerformance($depot, 'week', $weekOpening, $today, $closing),
             [...$this->performanceSnapshots->completedPeriod($depot, 'week', $weekOpening), 'period' => 'last_week'],
             $this->performanceSnapshots->periodPerformance($depot, 'month', $monthOpening, $today, $closing),
             [...$this->performanceSnapshots->completedPeriod($depot, 'month', $monthOpening), 'period' => 'last_month'],
-            $this->performanceSnapshots->periodPerformance($depot, 'year', $yearOpening, $today, $closing),
+            $annual,
         ]);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $holdings
+     * @param  array{positions: list<array<string, mixed>>}  $opening
+     * @return array{balance: ?float, source_markers: list<string>}
+     */
+    private function currentYearClosing(array $holdings, float $cash, array $opening): array
+    {
+        $start = DepotYearValuation::startOfYear(DepotYearValuation::currentYear())->toDateString();
+        $byHolding = collect($opening['positions'])->keyBy('holding_id');
+        $positions = array_map(static function (array $holding) use ($start, $byHolding): array {
+            if (($holding['currency'] ?? null) !== 'EUR') {
+                return [...$holding, 'latest_price' => null, 'latest_price_source_markers' => []];
+            }
+            if (($holding['latest_price_trading_date'] ?? '') >= $start) {
+                return $holding;
+            }
+            $reference = $byHolding->get($holding['id']);
+
+            return [...$holding, 'latest_price' => $reference['price'] ?? null, 'latest_price_source_markers' => $reference['source_markers'] ?? []];
+        }, $holdings);
+        $stockBalance = $this->holdingStockBalance($positions, 'latest_price');
+
+        return ['balance' => $stockBalance === null ? null : $cash + $stockBalance, 'source_markers' => $this->currentHoldingSources($positions)];
     }
 
     /**
@@ -1180,15 +1231,16 @@ class AdminDepotTransactionController extends Controller
      *     broker_bonus_amount: float
      * }
      */
-    private function cashFlowSummary(Depot $depot, float $currentCashBalance, Carbon $cutoff): array
+    private function cashFlowSummary(Depot $depot, float $currentCashBalance, Carbon $cutoff, ?Carbon $after = null): array
     {
         $transactions = DepotTransaction::query()
             ->where('depot_id', $depot->id)
             ->whereIn('type', DepotTransaction::CashTypes)
             ->where('booked_at', '<=', $cutoff)
+            ->when($after !== null, fn ($query) => $query->where('booked_at', '>', $after))
             ->get(['type', 'total_amount', 'cash_delta']);
         $openingBalance = $this->cashAmountByType($transactions, 'opening_balance', 'cash_delta');
-        $cashDelta = (float) DepotTransaction::query()
+        $cashDelta = $after !== null ? $currentCashBalance : (float) DepotTransaction::query()
             ->where('depot_id', $depot->id)
             ->where('booked_at', '<=', $cutoff)
             ->sum('cash_delta');
@@ -1274,6 +1326,7 @@ class AdminDepotTransactionController extends Controller
     {
         $start = now()->startOfYear();
         $today = now()->startOfDay();
+        $yearOpening = $this->yearArchive->currentOpening($depot, $start->year);
         $transactions = DepotTransaction::query()
             ->where('depot_id', $depot->id)
             ->where('booked_at', '<=', $today->copy()->endOfDay())
@@ -1287,10 +1340,26 @@ class AdminDepotTransactionController extends Controller
             ->groupBy('stock_holding_id');
         $holdings = StockHolding::query()->whereKey($stockTransactionsByHoldingId->keys()->all())->get()->keyBy('id');
         $this->historicalPrices->prime($holdings, $start->copy()->subDays(14), now(), freeOnly: false);
+        $yearPositions = $yearOpening === null ? null : collect($yearOpening['positions'])->keyBy('holding_id');
+        $flowCutoff = $yearOpening === null ? $start->copy()->endOfDay() : $start->copy()->subSecond();
         $externalCashFlows = $transactions->filter(fn (DepotTransaction $transaction): bool => in_array($transaction->type, DepotTransaction::ExternalCashflowTypes, true)
-            && $transaction->booked_at?->gt($start->copy()->endOfDay()));
+            && $transaction->booked_at?->gt($flowCutoff));
+        $yearBonuses = $yearOpening === null ? collect() : $transactions->filter(
+            fn (DepotTransaction $transaction): bool => $transaction->type === 'broker_bonus' && $transaction->booked_at?->gt($flowCutoff),
+        );
         $totalExternalCashFlow = (float) $externalCashFlows->sum('cash_delta');
         $points = [];
+        if ($yearOpening !== null) {
+            $points[] = [
+                'date' => $start->copy()->subDay()->toDateString(),
+                'is_year_opening' => true,
+                'source_markers' => $yearOpening['sources'],
+                'net_external_cash_flow' => '0.00',
+                'performance_balance' => $this->decimal($yearOpening['value'] === null ? null : $yearOpening['value'] + $totalExternalCashFlow, 2),
+                'stock_balance' => null, 'cash_balance' => null,
+                'account_balance' => $this->decimal($yearOpening['value'], 2),
+            ];
+        }
 
         for ($date = $start->copy(); $date->lte($today); $date->addDay()) {
             $cutoff = $date->copy()->endOfDay();
@@ -1306,16 +1375,24 @@ class AdminDepotTransactionController extends Controller
                     $holdings,
                     $cutoff,
                     $pointSources,
+                    $yearPositions,
                 );
 
             $netExternalCashFlow = (float) $externalCashFlows->filter(fn (DepotTransaction $transaction): bool => $transaction->booked_at?->lte($cutoff))
                 ->sum('cash_delta');
+            $netBrokerBonus = (float) $yearBonuses->filter(fn (DepotTransaction $transaction): bool => $transaction->booked_at?->lte($cutoff))->sum('cash_delta');
             $accountBalance = $stockBalance === null ? null : $cashBalance + $stockBalance;
+            if ($isToday && $yearOpening !== null) {
+                $annualClosing = $this->currentYearClosing($currentDepotHoldings, $cashBalance, $yearOpening);
+                $accountBalance = $annualClosing['balance'];
+                $stockBalance = $accountBalance === null ? null : $accountBalance - $cashBalance;
+                $pointSources = $annualClosing['source_markers'];
+            }
             $points[] = [
                 'date' => $date->toDateString(),
                 'source_markers' => $stockBalance === null ? [] : $pointSources,
                 'net_external_cash_flow' => $this->decimal($netExternalCashFlow, 2),
-                'performance_balance' => $this->decimal($accountBalance === null ? null : $accountBalance + $totalExternalCashFlow - $netExternalCashFlow, 2),
+                'performance_balance' => $this->decimal($accountBalance === null ? null : $accountBalance + $totalExternalCashFlow - $netExternalCashFlow - $netBrokerBonus, 2),
                 'stock_balance' => $this->decimal($stockBalance, 2),
                 'cash_balance' => $this->decimal($cashBalance, 2),
                 'account_balance' => $this->decimal($accountBalance, 2),
@@ -1359,12 +1436,14 @@ class AdminDepotTransactionController extends Controller
     /**
      * @param  Collection<int, Collection<int, DepotTransaction>>  $stockTransactionsByHoldingId
      * @param  Collection<int, StockHolding>  $holdings
+     * @param  Collection<int, array<string, mixed>>|null  $yearPositions
      */
     private function stockMarketBalanceFromCollections(
         Collection $stockTransactionsByHoldingId,
         Collection $holdings,
         Carbon $cutoff,
         ?array &$sourceMarkers = null,
+        ?Collection $yearPositions = null,
     ): ?float {
         $sourceMarkers = [];
         $balance = 0.0;
@@ -1378,7 +1457,13 @@ class AdminDepotTransactionController extends Controller
             }
 
             $holding = $holdings->get($holdingId);
+            if ($yearPositions !== null && $holding?->currency !== 'EUR') {
+                return null;
+            }
             $observation = $holding === null ? null : $this->historicalPrices->at($holding, $cutoff);
+            if ($yearPositions !== null && $this->historicalPrices->tradingDate($holding, $cutoff) < $cutoff->copy()->startOfYear()->toDateString()) {
+                $observation = $yearPositions->get($holdingId);
+            }
             $price = $observation['price'] ?? null;
 
             if ($price === null) {

@@ -39,11 +39,12 @@ class DashboardPerformanceSnapshots
 
     /**
      * @param  array{balance: ?float, source_markers: list<string>}  $closing
+     * @param  array{balance: ?float, source_markers: list<string>}|null  $opening
      * @return array{period: string, source_markers: list<string>, change_amount: ?string, change_percent: ?string}
      */
-    public function periodPerformance(Depot $depot, string $period, Carbon $start, Carbon $end, array $closing): array
+    public function periodPerformance(Depot $depot, string $period, Carbon $start, Carbon $end, array $closing, ?array $opening = null): array
     {
-        return $this->performanceBetween($depot, $period, $start, $end, $this->closingBalance($depot, $start), $closing);
+        return $this->performanceBetween($depot, $period, $start, $end, $opening ?? $this->closingBalance($depot, $start), $closing);
     }
 
     /**

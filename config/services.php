@@ -199,6 +199,17 @@ return [
         'no_data_retry_hours' => env('EODHD_NO_DATA_RETRY_HOURS', 12),
     ],
 
+    'bitstamp' => [
+        'main' => [
+            'key' => env('BITSTAMP_MAIN_KEY'),
+            'secret' => env('BITSTAMP_MAIN_SECRET'),
+        ],
+        'sub' => [
+            'key' => env('BITSTAMP_SUB_KEY'),
+            'secret' => env('BITSTAMP_SUB_SECRET'),
+        ],
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

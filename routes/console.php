@@ -20,6 +20,9 @@ $canRunEodhd = static fn (): bool => ! config('services.market_data.free_only', 
 Schedule::command('dashboard:backfill-performance')->dailyAt('00:20')
     ->withoutOverlapping(120);
 
+Schedule::command('depot:prepare-year-archive')->dailyAt('00:35')->timezone('Europe/Vienna')
+    ->withoutOverlapping(120);
+
 Schedule::call(fn () => app(PrivateIndexQuotes::class)->queueRefresh())->name('private-index-quotes')->everyFifteenMinutes()
     ->when(static fn (): bool => config('queue.default') !== 'sync');
 
