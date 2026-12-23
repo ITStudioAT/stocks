@@ -1,3 +1,9 @@
+## 2.0.10
+
+### Projekt
+
+- Das Konzept zum Jahreswechsel und die OpenCode-Konfiguration mit der Windows-Lesefreigabe sind im Repository enthalten.
+
 ## 2.0.9
 
 ### Dashboard

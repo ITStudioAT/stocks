@@ -1,5 +1,22 @@
 {
     "$schema": "https://opencode.ai/config.json",
+    "permissions": [
+        {
+            "action": "external_directory",
+            "resource": "C:/Dropbox/AI 2027/*",
+            "effect": "allow"
+        },
+        {
+            "action": "read",
+            "resource": "C:/Dropbox/AI 2027/*",
+            "effect": "allow"
+        },
+        {
+            "action": "edit",
+            "resource": "C:/Dropbox/AI 2027/*",
+            "effect": "deny"
+        }
+    ],
     "mcp": {
         "laravel-boost": {
             "type": "local",
