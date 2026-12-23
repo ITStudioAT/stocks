@@ -72,7 +72,7 @@ class AdminDashboardPerformanceTest extends TestCase
                 'currency' => 'EUR',
                 'price' => $price['price'],
                 'as_of' => Carbon::parse("{$price['date']} 23:59:59", 'Europe/Vienna')->utc(),
-                'fetched_at' => Carbon::parse("{$price['date']} 23:59:59", 'Europe/Vienna')->utc(),
+                'fetched_at' => $price['date'] === '2026-08-03' ? '2026-08-04 05:15:00' : Carbon::parse("{$price['date']} 23:59:59", 'Europe/Vienna')->utc(),
                 'freshness_status' => 'historical',
             ]));
             $livePrice = StockRealtimePrice::factory()->state(['source_key' => 'yahoo_intraday', 'source_name' => 'Yahoo Finance', 'source_url' => 'https://finance.yahoo.com/'])->create([
@@ -80,12 +80,19 @@ class AdminDashboardPerformanceTest extends TestCase
                 'currency' => 'EUR',
                 'price' => '130.00000000',
                 'as_of' => Carbon::parse('2026-08-07 12:00:00', 'Europe/Vienna'),
-                'fetched_at' => Carbon::parse('2026-08-07 12:01:00', 'Europe/Vienna'),
+                'fetched_at' => '2026-08-07 10:01:00',
                 'freshness_status' => 'realtime',
             ]);
 
             $holding->update([
                 'latest_realtime_price_id' => $livePrice->id,
+            ]);
+
+            DB::table('depot_performance_snapshots')->insert([
+                'depot_id' => $depot->id,
+                'period' => 'day',
+                'end_date' => '2026-08-03',
+                'payload' => json_encode(['balance' => 1020, 'source_markers' => ['free'], '_source_policy' => 'free-v1'], JSON_THROW_ON_ERROR),
             ]);
 
             $this->actingAs($admin)
@@ -95,6 +102,7 @@ class AdminDashboardPerformanceTest extends TestCase
                 ->assertJsonPath('days.0.date', '2026-08-03')
                 ->assertJsonPath('days.0.is_live', false)
                 ->assertJsonPath('days.0.change_amount', '0.00')
+                ->assertJsonPath('days.0.latest_price_fetched_at', '2026-08-04T05:15:00+00:00')
                 ->assertJsonPath('days.1.date', '2026-08-04')
                 ->assertJsonPath('days.1.is_live', false)
                 ->assertJsonPath('days.1.change_amount', '0.00')
@@ -106,6 +114,7 @@ class AdminDashboardPerformanceTest extends TestCase
                 ->assertJsonPath('days.3.change_percent', '-0.49')
                 ->assertJsonPath('days.4.date', '2026-08-07')
                 ->assertJsonPath('days.4.is_live', true)
+                ->assertJsonPath('days.4.latest_price_fetched_at', '2026-08-07T10:01:00+00:00')
                 ->assertJsonPath('days.4.change_amount', '10.00')
                 ->assertJsonPath('days.4.change_percent', '0.98')
                 ->assertJsonCount(5, 'sums')
@@ -147,6 +156,7 @@ class AdminDashboardPerformanceTest extends TestCase
             try {
                 $this->getJson('/admin/dashboard/performance')
                     ->assertOk()
+                    ->assertJsonPath('days.0.latest_price_fetched_at', '2026-08-04T05:15:00+00:00')
                     ->assertJsonPath('days.4.change_amount', '14.00')
                     ->assertJsonPath('sums.0.change_amount', '14.00')
                     ->assertJsonPath('sums.1.change_amount', '10.00')
@@ -384,6 +394,7 @@ class AdminDashboardPerformanceTest extends TestCase
             ->assertOk()
             ->assertJsonPath('days.0.repairable', true)
             ->assertJsonPath('days.2.change_amount', null)
+            ->assertJsonPath('days.2.latest_price_fetched_at', null)
             ->assertJsonPath('days.2.repairable', false);
 
         $this->postJson('/admin/dashboard/performance/repair', ['date' => '2026-11-04'])
@@ -401,6 +412,23 @@ class AdminDashboardPerformanceTest extends TestCase
 
         Http::assertSentCount(1);
         $this->assertSame(0, MarketPrice::query()->where('source_key', 'yahoo_daily')->count());
+    }
+
+    public function test_day_cards_use_the_selected_central_prices_fetch_times(): void
+    {
+        $this->travelTo(Carbon::parse('2026-11-06 19:00:00', 'Europe/Vienna'));
+        $this->depotWithStoredNovemberPrices([
+            '2026-11-02' => '2026-11-03 02:15:00',
+            '2026-11-06' => '2026-11-06 16:22:00',
+        ]);
+        Http::preventStrayRequests();
+
+        $this->actingAs($this->adminUser())->getJson('/admin/dashboard/performance')
+            ->assertOk()
+            ->assertJsonPath('days.0.latest_price_fetched_at', '2026-11-03T02:15:00+00:00')
+            ->assertJsonPath('days.1.latest_price_fetched_at', null)
+            ->assertJsonPath('days.4.is_live', true)
+            ->assertJsonPath('days.4.latest_price_fetched_at', '2026-11-06T16:22:00+00:00');
     }
 
     public function test_stored_paid_prices_are_visible_in_depot_history_but_do_not_fill_dashboard_gaps(): void
@@ -677,7 +705,8 @@ class AdminDashboardPerformanceTest extends TestCase
         Http::assertSentCount(3);
     }
 
-    private function depotWithStoredNovemberPrices(): Depot
+    /** @param array<string, string> $fetchTimes */
+    private function depotWithStoredNovemberPrices(array $fetchTimes = []): Depot
     {
         config(['services.market_data.central_enabled' => true]);
         $holding = StockHolding::factory()->create([
@@ -703,6 +732,7 @@ class AdminDashboardPerformanceTest extends TestCase
                 'currency' => 'EUR',
                 'price' => $price,
                 'as_of' => $date.' 16:20:00',
+                'fetched_at' => $fetchTimes[$date] ?? null,
             ])->values()->all();
         app(MarketDataCoordinator::class)->persist($holding, $quotes);
         app(MarketPriceStore::class)->selectLatest($holding->market_listing_id);

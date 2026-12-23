@@ -14,6 +14,7 @@ import InstrumentSearchSource from './InstrumentSearchSource.vue';
 import DataSourceMarkers from './DataSourceMarkers.vue';
 import PerformanceConsistency from './PerformanceConsistency.vue';
 import CloudwaysSynchronization from './CloudwaysSynchronization.vue';
+import DashboardPreciousMetals from './DashboardPreciousMetals.vue';
 import { marketDataDisplayText, marketDataMarkers, marketDataSourceText, mergeMarketDataMarkers } from './utils/marketDataProvenance';
 const logoMarkUrl = '/images/gkstocks-logo-mark.png';
 const displayTimeZone = 'Europe/Vienna';
@@ -223,6 +224,9 @@ const holdingError = ref('');
 const dashboardVersions = ref(null);
 const dashboardVersionsLoading = ref(false);
 const dashboardVersionsError = ref('');
+const dashboardPreciousMetals = ref(null);
+const dashboardPreciousMetalsLoading = ref(false);
+const dashboardPreciousMetalsError = ref('');
 const isDashboardReloading = ref(false);
 const dashboardPerformanceRepairKey = ref(null);
 const dashboardPerformanceRepairFeedback = ref(null);
@@ -296,6 +300,7 @@ const dashboardPerformanceCards = computed(() => dashboardPerformanceCardLabels.
         key: performance?.date ?? `empty-${index}`,
         label: performance?.is_live ? `${weekday} · Live` : weekday,
         performance,
+        fetchTime: dashboardPerformanceFetchTime(performance),
     };
 }));
 const dashboardPerformanceSumCards = computed(() => dashboardPerformanceSumLabels.map(({ key, label }) => ({
@@ -829,6 +834,10 @@ watch(
             depotsStore.loadDashboardDailyPerformance().catch(() => {});
         }
 
+        if (section === 'dashboard') {
+            loadDashboardPreciousMetals();
+        }
+
         if (section === 'infos' && infoTables.value.length === 0 && infoMethods.value.length === 0) {
             loadInfoData();
         }
@@ -866,6 +875,9 @@ onMounted(async () => {
             : Promise.resolve(),
         activeSection.value === 'dashboard'
             ? depotsStore.loadDashboardDailyPerformance()
+            : Promise.resolve(),
+        activeSection.value === 'dashboard'
+            ? loadDashboardPreciousMetals()
             : Promise.resolve(),
     ]);
 
@@ -1242,6 +1254,7 @@ async function refreshVisibleApplicationData() {
         refreshRequests.push(
             loadDashboardVersions(),
             depotsStore.loadDashboardDailyPerformance(),
+            loadDashboardPreciousMetals(),
         );
     }
 
@@ -1416,6 +1429,27 @@ async function loadDashboardVersions() {
         dashboardVersionsError.value = error.message;
     } finally {
         dashboardVersionsLoading.value = false;
+    }
+}
+
+async function loadDashboardPreciousMetals() {
+    if (dashboardPreciousMetalsLoading.value) {
+        return;
+    }
+
+    dashboardPreciousMetalsLoading.value = true;
+
+    try {
+        const data = await request('/admin/dashboard/precious-metals');
+        dashboardPreciousMetals.value = {
+            XAU: data?.quotes?.XAU ?? null,
+            XAG: data?.quotes?.XAG ?? null,
+        };
+        dashboardPreciousMetalsError.value = '';
+    } catch (error) {
+        dashboardPreciousMetalsError.value = error.message || 'Edelmetallkurse konnten nicht geladen werden.';
+    } finally {
+        dashboardPreciousMetalsLoading.value = false;
     }
 }
 
@@ -3058,6 +3092,34 @@ function dashboardPerformanceAmount(performance) {
     const sign = amount > 0 ? '+' : '';
 
     return `${sign}${formatAccountBalance(amount)} EUR`;
+}
+
+function dashboardPerformanceFetchTime(performance) {
+    const value = performance?.latest_price_fetched_at;
+
+    if (typeof value !== 'string' || value.trim() === '' || !performance?.date) {
+        return null;
+    }
+
+    const date = dateFromUtcValue(value);
+    const timeLabel = formatViennaTime(value);
+
+    if (!date || !timeLabel) {
+        return null;
+    }
+
+    const fullDateLabel = formatViennaDateTime(date, { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const isSameDay = localDateKey(date, displayTimeZone) === performance.date;
+    const label = isSameDay
+        ? `${timeLabel} Uhr`
+        : `${formatViennaDateTime(date, { day: '2-digit', month: '2-digit' })} ${timeLabel}`;
+    const fullLabel = `Abfrage am ${fullDateLabel} um ${timeLabel} Uhr (${displayTimeZone})`;
+
+    return {
+        datetime: value,
+        label,
+        title: fullLabel,
+    };
 }
 
 async function repairDashboardPerformanceCard(card) {
@@ -6397,6 +6459,16 @@ function intradayBackfillScheduleFormFromSettings(settings) {
                                                 />
                                             </div>
                                             <div
+                                                v-if="card.fetchTime"
+                                                class="dashboard-performance-card-fetched-at"
+                                            >
+                                                Abfrage: <time
+                                                    :datetime="card.fetchTime.datetime"
+                                                    :title="card.fetchTime.title"
+                                                    :aria-label="card.fetchTime.title"
+                                                >{{ card.fetchTime.label }}</time>
+                                            </div>
+                                            <div
                                                 class="dashboard-performance-amount"
                                                 :class="dashboardPerformanceValueClass(card.performance)"
                                             >
@@ -6473,6 +6545,12 @@ function intradayBackfillScheduleFormFromSettings(settings) {
                                     </v-card>
                                 </div>
                             </div>
+
+                            <DashboardPreciousMetals
+                                :quotes="dashboardPreciousMetals"
+                                :loading="dashboardPreciousMetalsLoading"
+                                :error="dashboardPreciousMetalsError"
+                            />
                         </div>
 
                         <div v-if="activeSection === 'stocks'" aria-label="Stocks dashboard">
@@ -10053,6 +10131,14 @@ function intradayBackfillScheduleFormFromSettings(settings) {
 .dashboard-performance-card-date {
     color: rgba(var(--v-theme-on-surface), 0.52);
     font-size: 0.65rem;
+    margin-top: 2px;
+}
+
+.dashboard-performance-card-fetched-at {
+    color: rgba(var(--v-theme-on-surface), 0.72);
+    font-size: 0.65rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
     margin-top: 2px;
 }
 

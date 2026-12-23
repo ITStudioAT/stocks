@@ -19,14 +19,14 @@ class DashboardPerformanceSnapshots
 
     public function __construct(private DepotBalanceHistory $history) {}
 
-    /** @return array{balance: ?float, source_markers: list<string>} */
-    public function closingBalance(Depot $depot, Carbon $date): array
+    /** @return array{balance: ?float, source_markers: list<string>, latest_price_fetched_at?: ?string} */
+    public function closingBalance(Depot $depot, Carbon $date, bool $requirePriceFetchTime = false): array
     {
         return $this->remember($depot, 'day', $date, 'balance', function (Depot $lockedDepot) use ($date): array {
-            $balance = $this->history->performanceAccountBalanceAt($lockedDepot, $date->copy()->endOfDay(), $sources);
+            $balance = $this->history->performanceAccountBalanceAt($lockedDepot, $date->copy()->endOfDay(), $sources, latestPriceFetchedAt: $fetchedAt);
 
-            return ['balance' => $balance, 'source_markers' => $sources ?? []];
-        });
+            return ['balance' => $balance, 'source_markers' => $sources ?? [], 'latest_price_fetched_at' => $fetchedAt];
+        }, requiredPayloadKey: $requirePriceFetchTime ? 'latest_price_fetched_at' : null);
     }
 
     /** @return array{period: string, source_markers: list<string>, change_amount: ?string, change_percent: ?string} */
@@ -220,22 +220,22 @@ class DashboardPerformanceSnapshots
      * @param  callable(Depot): T  $calculate
      * @return T
      */
-    private function remember(Depot $depot, string $period, Carbon $end, string $valueKey, callable $calculate): array
+    private function remember(Depot $depot, string $period, Carbon $end, string $valueKey, callable $calculate, ?string $requiredPayloadKey = null): array
     {
         if ($end->gte(now()->startOfDay())) {
             return $calculate($depot);
         }
 
         $key = ['depot_id' => $depot->id, 'period' => $period, 'end_date' => $end->toDateString()];
-        $stored = $this->storedPayload($key);
+        $stored = $this->storedPayload($key, $requiredPayloadKey);
 
         if ($stored !== null) {
             return $stored;
         }
 
-        return DB::transaction(function () use ($depot, $key, $valueKey, $calculate): array {
+        return DB::transaction(function () use ($depot, $key, $valueKey, $calculate, $requiredPayloadKey): array {
             $lockedDepot = Depot::query()->lockForUpdate()->findOrFail($depot->id);
-            $stored = $this->storedPayload($key);
+            $stored = $this->storedPayload($key, $requiredPayloadKey);
 
             if ($stored !== null) {
                 return $stored;
@@ -257,7 +257,7 @@ class DashboardPerformanceSnapshots
      * @param  array{depot_id: int, period: string, end_date: string}  $key
      * @return array<string, mixed>|null
      */
-    private function storedPayload(array $key): ?array
+    private function storedPayload(array $key, ?string $requiredPayloadKey): ?array
     {
         $payload = DB::table(self::Table)->where($key)
             ->where(fn (Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
@@ -267,7 +267,8 @@ class DashboardPerformanceSnapshots
             return null;
         }
         $decoded = json_decode($payload, true, flags: JSON_THROW_ON_ERROR);
-        if (($decoded['_source_policy'] ?? null) !== $this->sourcePolicy()) {
+        if (($decoded['_source_policy'] ?? null) !== $this->sourcePolicy()
+            || ($requiredPayloadKey !== null && ! array_key_exists($requiredPayloadKey, $decoded))) {
             return null;
         }
         unset($decoded['_source_policy']);

@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia } from 'pinia';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../../../resources/js/App.vue';
+import DashboardPreciousMetals from '../../../resources/js/DashboardPreciousMetals.vue';
 import { createStocksVuetify } from '../../../resources/js/plugins/vuetify';
 
 const mountedWrappers = new Set();
@@ -1434,6 +1435,7 @@ describe('App', () => {
         expect(wrapper.vm.menuItems.map((item) => item.key)).not.toContain('analyze');
         expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual([
             '/admin/dashboard/performance',
+            '/admin/dashboard/precious-metals',
             '/admin/dashboard/version',
             '/admin/data/performance-consistency',
             '/admin/depots/active',
@@ -3442,30 +3444,35 @@ describe('App', () => {
                             is_live: false,
                             change_amount: '-12.30',
                             change_percent: '-0.04',
+                            latest_price_fetched_at: '2026-08-03T12:32:00Z',
                         },
                         {
                             date: '2026-08-04',
                             is_live: false,
                             change_amount: '42.10',
                             change_percent: '0.14',
+                            latest_price_fetched_at: null,
                         },
                         {
                             date: '2026-08-05',
                             is_live: false,
                             change_amount: '0.00',
                             change_percent: '0.00',
+                            latest_price_fetched_at: 'kein-gueltiger-zeitstempel',
                         },
                         {
                             date: '2026-08-06',
                             is_live: false,
                             change_amount: '-80.15',
                             change_percent: '-0.27',
+                            latest_price_fetched_at: '2026-08-06T23:10:00Z',
                         },
                         {
                             date: '2026-08-07',
                             is_live: true,
                             change_amount: '125.40',
                             change_percent: '0.42',
+                            latest_price_fetched_at: '2026-08-07T14:05:00Z',
                         },
                     ],
                     sums: [
@@ -3473,6 +3480,7 @@ describe('App', () => {
                             period: 'week',
                             change_amount: '75.05',
                             change_percent: '0.25',
+                            latest_price_fetched_at: '2026-08-07T14:05:00Z',
                         },
                         {
                             period: 'last_week',
@@ -3543,6 +3551,29 @@ describe('App', () => {
         expect(wrapper.findAll('.dashboard-performance-day-card')[4].text()).toContain('07.08.2026');
         expect(wrapper.findAll('.dashboard-performance-day-card')[4].text()).toContain('+125.40 EUR');
         expect(wrapper.findAll('.dashboard-performance-day-card')[4].text()).toContain('+0.42%');
+
+        const dayFetchTimes = wrapper.findAll('.dashboard-performance-day-card')
+            .map((card) => card.find('.dashboard-performance-card-fetched-at'));
+        expect(dayFetchTimes[0].exists()).toBe(true);
+        expect(dayFetchTimes[0].text()).toContain('Abfrage: 14:32 Uhr');
+        expect(dayFetchTimes[0].text()).not.toContain('03.08.');
+        expect(dayFetchTimes[0].get('time').attributes('datetime')).toBe('2026-08-03T12:32:00Z');
+        expect(dayFetchTimes[0].get('time').attributes('title')).toContain('03.08.2026');
+        expect(dayFetchTimes[0].get('time').attributes('title')).toContain('14:32');
+        expect(dayFetchTimes[0].get('time').attributes('title')).toContain('Europe/Vienna');
+        expect(dayFetchTimes[1].exists()).toBe(false);
+        expect(dayFetchTimes[2].exists()).toBe(false);
+        expect(dayFetchTimes[3].exists()).toBe(true);
+        expect(dayFetchTimes[3].text()).toContain('Abfrage: 07.08. 01:10');
+        expect(dayFetchTimes[3].get('time').attributes('datetime')).toBe('2026-08-06T23:10:00Z');
+        expect(dayFetchTimes[3].get('time').attributes('title')).toContain('07.08.2026');
+        expect(dayFetchTimes[3].get('time').attributes('aria-label')).toContain('07.08.2026');
+        expect(dayFetchTimes[4].exists()).toBe(true);
+        expect(dayFetchTimes[4].text()).toContain('Abfrage: 16:05 Uhr');
+        expect(dayFetchTimes[4].get('time').attributes('datetime')).toBe('2026-08-07T14:05:00Z');
+        expect(wrapper.findAll('.dashboard-performance-sum-card')
+            .every((card) => card.find('time').exists() === false && !card.text().includes('Abfrage:'))).toBe(true);
+
         expect(wrapper.findAll('.dashboard-performance-sum-card')).toHaveLength(5);
         expect(wrapper.findAll('.dashboard-performance-sum-card')[0].text()).toContain('Week');
         expect(wrapper.findAll('.dashboard-performance-sum-card')[0].text()).toContain('+75.05 EUR');
@@ -6366,5 +6397,227 @@ describe('App', () => {
         expect(infoPage.text()).toContain('Kein automatischer Index-Live-Job ist registriert.');
         expect(infoPage.findAll('.info-method-card')).toHaveLength(2);
         expect(fetchMock.mock.calls.filter(([path]) => path === '/admin/infos')).toHaveLength(infoRequestCount);
+    });
+});
+
+describe('DashboardPreciousMetals', () => {
+    function mountMetals(props = {}) {
+        const wrapper = mount(DashboardPreciousMetals, {
+            props,
+            global: {
+                plugins: [createStocksVuetify()],
+            },
+        });
+
+        mountedWrappers.add(wrapper);
+
+        return wrapper;
+    }
+
+    function preciousMetalsPayload(overrides = {}) {
+        return {
+            quotes: {
+                XAU: { price: 4123.456, updated_at: '2026-01-15T12:30:00Z', stale: false },
+                XAG: { price: 38.5, updated_at: '2026-07-15T12:05:00Z', stale: false },
+                ...overrides,
+            },
+        };
+    }
+
+    it('renders a quiet card with both prices, German EUR formatting and timezone-aware timestamps', () => {
+        const wrapper = mountMetals({ quotes: preciousMetalsPayload().quotes });
+        const card = wrapper.getComponent({ name: 'VCard' });
+
+        expect(card.props('flat')).toBe(true);
+        expect(card.props('border')).toBe(true);
+        expect(card.props('rounded')).toBe('xl');
+        expect(wrapper.get('h2').text()).toBe('Edelmetalle');
+        expect(wrapper.text()).toContain('Spotpreise in EUR je Feinunze');
+        expect(wrapper.text()).toContain('Quelle:');
+        expect(wrapper.get('a[href="https://www.gold-api.com/docs"]').text()).toBe('Gold-API.com');
+
+        const gold = wrapper.get('[data-testid="precious-metal-XAU"]');
+        const silver = wrapper.get('[data-testid="precious-metal-XAG"]');
+        expect(gold.get('h3').text()).toBe('Goldpreis');
+        expect(silver.get('h3').text()).toBe('Silberpreis');
+
+        expect(gold.get('.precious-metal-price').text()).toBe('4.123,46\u00A0€');
+        expect(gold.get('.precious-metal-price').classes()).toContain('tabular-nums');
+        expect(silver.get('.precious-metal-price').text()).toBe('38,50\u00A0€');
+        expect(silver.get('.precious-metal-price').classes()).toContain('tabular-nums');
+
+        const goldTime = gold.get('time');
+        expect(goldTime.attributes('datetime')).toBe('2026-01-15T12:30:00Z');
+        expect(goldTime.text()).toBe('15.01.2026, 13:30 MEZ');
+
+        const silverTime = silver.get('time');
+        expect(silverTime.attributes('datetime')).toBe('2026-07-15T12:05:00Z');
+        expect(silverTime.text()).toBe('15.07.2026, 14:05 MESZ');
+        expect(wrapper.text()).not.toContain('Zuletzt verfügbarer Kurs');
+    });
+
+    it('handles partial outage and stale flags per metal without inventing zero prices', () => {
+        const wrapper = mountMetals({
+            quotes: preciousMetalsPayload({
+                XAU: { price: 4100, updated_at: '2026-01-15T12:30:00Z', stale: true },
+                XAG: null,
+            }).quotes,
+        });
+        const gold = wrapper.get('[data-testid="precious-metal-XAU"]');
+        const silver = wrapper.get('[data-testid="precious-metal-XAG"]');
+
+        expect(gold.get('.precious-metal-price').text()).toBe('4.100,00\u00A0€');
+        expect(gold.text()).toContain('Zuletzt verfügbarer Kurs');
+        expect(silver.text()).toContain('Derzeit nicht verfügbar');
+        expect(silver.text()).not.toContain('Zuletzt verfügbarer Kurs');
+        expect(silver.find('.precious-metal-price').exists()).toBe(false);
+        expect(silver.find('time').exists()).toBe(false);
+        expect(silver.text()).not.toContain('0,00');
+    });
+
+    it('shows an accessible loading status on initial load instead of unavailable or zero prices', async () => {
+        const wrapper = mountMetals({ quotes: null, loading: false });
+        expect(wrapper.text()).not.toContain('Derzeit nicht verfügbar');
+
+        await wrapper.setProps({ loading: true });
+        const status = wrapper.get('[role="status"]');
+        expect(status.text()).toContain('geladen');
+        expect(wrapper.text()).not.toContain('Derzeit nicht verfügbar');
+        expect(wrapper.find('.precious-metal-price').exists()).toBe(false);
+        expect(wrapper.getComponent({ name: 'VCard' }).attributes('aria-busy')).toBe('true');
+    });
+
+    it('keeps values during reload and marks them as last available after an API or network error', async () => {
+        const quotes = preciousMetalsPayload().quotes;
+        const wrapper = mountMetals({ quotes, loading: false, error: '' });
+
+        await wrapper.setProps({ loading: true });
+        expect(wrapper.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.123,46\u00A0€');
+        expect(wrapper.text()).not.toContain('Zuletzt verfügbarer Kurs');
+        expect(wrapper.text()).not.toContain('Derzeit nicht verfügbar');
+
+        await wrapper.setProps({ loading: false, error: 'Netzwerkfehler' });
+        const gold = wrapper.get('[data-testid="precious-metal-XAU"]');
+        expect(gold.get('.precious-metal-price').text()).toBe('4.123,46\u00A0€');
+        expect(gold.get('time').text()).toBe('15.01.2026, 13:30 MEZ');
+        expect(gold.text()).toContain('Zuletzt verfügbarer Kurs');
+        expect(wrapper.get('[data-testid="precious-metal-XAG"]').text()).toContain('Zuletzt verfügbarer Kurs');
+    });
+
+    it('renders unavailable cleanly when the initial request fails without values', () => {
+        const wrapper = mountMetals({ quotes: null, loading: false, error: 'Serverfehler' });
+
+        expect(wrapper.find('.precious-metal-price').exists()).toBe(false);
+        expect(wrapper.findAll('.precious-metal-unavailable')).toHaveLength(2);
+        expect(wrapper.text()).not.toContain('0,00');
+    });
+
+    it('loads in App only on the dashboard, sits below performance, and reloads safely', async () => {
+        window.history.pushState({}, '', '/admin/dashboard');
+        let preciousMetalsCalls = 0;
+        let pendingReload = null;
+        let failNextReload = false;
+        const fetchMock = vi.fn((path) => {
+            if (path === '/admin/me') {
+                return Promise.resolve(jsonResponse({ user: { id: 1, name: 'Admin', roles: ['admin'] } }));
+            }
+            if (path === '/admin/dashboard/precious-metals') {
+                preciousMetalsCalls += 1;
+                if (pendingReload) {
+                    return pendingReload;
+                }
+                if (failNextReload) {
+                    failNextReload = false;
+                    return Promise.reject(new Error('Upstream timeout'));
+                }
+                return Promise.resolve(jsonResponse(preciousMetalsPayload()));
+            }
+            return Promise.resolve(jsonResponse({}));
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const wrapper = mountApp();
+        await flushPromises();
+
+        expect(preciousMetalsCalls).toBe(1);
+        const versionCard = wrapper.get('[aria-label="Programmversion"]').element;
+        const metalsCard = wrapper.get('.dashboard-precious-metals-card');
+        const performanceSection = wrapper.get('.dashboard-performance-section').element;
+        expect(versionCard.nextElementSibling).toBe(performanceSection);
+        expect(performanceSection.nextElementSibling).toBe(metalsCard.element);
+        expect(metalsCard.get('[data-testid="precious-metal-XAU"]').text()).toContain('4.123,46\u00A0€');
+
+        let resolveReload;
+        pendingReload = new Promise((resolve) => {
+            resolveReload = resolve;
+        });
+        await wrapper.get('[aria-label="Reload dashboard data"]').trigger('click');
+        await flushPromises();
+
+        expect(preciousMetalsCalls).toBe(2);
+        expect(wrapper.get('.dashboard-precious-metals-card').text()).toContain('4.123,46\u00A0€');
+        expect(wrapper.get('.dashboard-precious-metals-card').text()).not.toContain('Derzeit nicht verfügbar');
+
+        await wrapper.get('[aria-label="Reload dashboard data"]').trigger('click');
+        await wrapper.vm.loadDashboardPreciousMetals();
+        expect(preciousMetalsCalls).toBe(2);
+
+        resolveReload(jsonResponse(preciousMetalsPayload({
+            XAU: { price: 4200.1, updated_at: '2026-07-16T08:00:00Z', stale: false },
+        })));
+        pendingReload = null;
+        await flushPromises();
+        expect(wrapper.get('.dashboard-precious-metals-card').get('[data-testid="precious-metal-XAU"]').text())
+            .toContain('4.200,10\u00A0€');
+
+        failNextReload = true;
+        await wrapper.get('[aria-label="Reload dashboard data"]').trigger('click');
+        await flushPromises();
+        const reloadedCard = wrapper.get('.dashboard-precious-metals-card');
+        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.200,10\u00A0€');
+        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').text()).toContain('Zuletzt verfügbarer Kurs');
+        expect(reloadedCard.text()).toContain('Aktualisierung fehlgeschlagen.');
+        expect(wrapper.get('[aria-label="Programmversion"]').text()).toContain('Aktuelle Version');
+
+        pendingReload = new Promise((resolve) => {
+            resolveReload = resolve;
+        });
+        await wrapper.get('[aria-label="Reload dashboard data"]').trigger('click');
+        await flushPromises();
+
+        expect(preciousMetalsCalls).toBe(4);
+        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.200,10\u00A0€');
+        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').text()).toContain('Zuletzt verfügbarer Kurs');
+        expect(reloadedCard.text()).toContain('Aktualisierung fehlgeschlagen.');
+        expect(reloadedCard.text()).not.toContain('Derzeit nicht verfügbar');
+
+        resolveReload(jsonResponse(preciousMetalsPayload({
+            XAU: { price: 4310.75, updated_at: '2026-07-16T10:15:00Z', stale: false },
+        })));
+        pendingReload = null;
+        await flushPromises();
+
+        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.310,75\u00A0€');
+        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').text()).not.toContain('Zuletzt verfügbarer Kurs');
+        expect(reloadedCard.text()).not.toContain('Aktualisierung fehlgeschlagen.');
+        expect(reloadedCard.get('[data-testid="precious-metal-XAG"]').text()).not.toContain('Zuletzt verfügbarer Kurs');
+
+        wrapper.vm.navigateSection('profile');
+        await flushPromises();
+        wrapper.vm.navigateSection('dashboard');
+        await flushPromises();
+        expect(preciousMetalsCalls).toBe(5);
+    });
+
+    it('does not request precious metals when starting on a non-dashboard section', async () => {
+        window.history.pushState({}, '', '/admin/profile');
+        const fetchMock = vi.fn(() => Promise.resolve(jsonResponse({})));
+        vi.stubGlobal('fetch', fetchMock);
+
+        mountApp();
+        await flushPromises();
+
+        const requestedPaths = fetchMock.mock.calls.map(([path]) => path);
+        expect(requestedPaths).not.toContain('/admin/dashboard/precious-metals');
     });
 });

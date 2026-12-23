@@ -62,9 +62,9 @@ class DepotBalanceHistory
         return array_map(fn (array $lot): array => [...$lot, 'pieces' => (float) (string) $lot['pieces']], $lots);
     }
 
-    public function performanceAccountBalanceAt(Depot $depot, Carbon $cutoff, ?array &$sourceMarkers = null, ?bool $freeOnly = null): ?float
+    public function performanceAccountBalanceAt(Depot $depot, Carbon $cutoff, ?array &$sourceMarkers = null, ?bool $freeOnly = null, ?string &$latestPriceFetchedAt = null): ?float
     {
-        $stockBalance = $this->stockMarketBalanceAt($depot, $cutoff, $sourceMarkers, $freeOnly);
+        $stockBalance = $this->stockMarketBalanceAt($depot, $cutoff, $sourceMarkers, $freeOnly, latestPriceFetchedAt: $latestPriceFetchedAt);
 
         if ($stockBalance === null) {
             return null;
@@ -126,9 +126,10 @@ class DepotBalanceHistory
     /**
      * @param  array<int, array<string, mixed>>|null  $liveHoldings
      */
-    private function stockMarketBalanceAt(Depot $depot, Carbon $cutoff, ?array &$sourceMarkers, ?bool $freeOnly, bool $euroOnly = false, ?array $liveHoldings = null): ?float
+    private function stockMarketBalanceAt(Depot $depot, Carbon $cutoff, ?array &$sourceMarkers, ?bool $freeOnly, bool $euroOnly = false, ?array $liveHoldings = null, ?string &$latestPriceFetchedAt = null): ?float
     {
         $sourceMarkers = [];
+        $latestPriceFetchedAt = null;
         $openPiecesByHoldingId = $this->openPiecesByHoldingIdAt($depot, $cutoff);
 
         if ($openPiecesByHoldingId->isEmpty()) {
@@ -136,10 +137,12 @@ class DepotBalanceHistory
         }
 
         $marketPriceByHoldingId = $liveHoldings === null
-            ? $this->historicalMarketPriceByHoldingId($openPiecesByHoldingId->keys(), $cutoff, $sources, $freeOnly, $euroOnly)
+            ? $this->historicalMarketPriceByHoldingId($openPiecesByHoldingId->keys(), $cutoff, $sources, $freeOnly, $euroOnly, $latestPriceFetchedAt)
             : $this->liveMarketPriceByHoldingId($openPiecesByHoldingId->keys(), $cutoff, $liveHoldings, $sources);
 
         if ($openPiecesByHoldingId->keys()->contains(fn ($holdingId): bool => ! is_numeric($marketPriceByHoldingId->get($holdingId)))) {
+            $latestPriceFetchedAt = null;
+
             return null;
         }
 
@@ -206,12 +209,13 @@ class DepotBalanceHistory
      * @param  Collection<int, int|string>  $holdingIds
      * @return Collection<int, string>
      */
-    private function historicalMarketPriceByHoldingId(Collection $holdingIds, Carbon $cutoff, ?array &$sources, ?bool $freeOnly, bool $euroOnly = false): Collection
+    private function historicalMarketPriceByHoldingId(Collection $holdingIds, Carbon $cutoff, ?array &$sources, ?bool $freeOnly, bool $euroOnly, ?string &$latestPriceFetchedAt): Collection
     {
-        return $this->historicalHoldings($holdingIds, $cutoff, $freeOnly, $euroOnly)->mapWithKeys(function (StockHolding $holding) use ($cutoff, &$sources): array {
+        return $this->historicalHoldings($holdingIds, $cutoff, $freeOnly, $euroOnly)->mapWithKeys(function (StockHolding $holding) use ($cutoff, &$sources, &$latestPriceFetchedAt): array {
             $observation = $this->historicalPrices->at($holding, $cutoff);
             $price = $observation['price'] ?? null;
             $sources[$holding->id] = $observation['source_markers'] ?? [];
+            $latestPriceFetchedAt = max($latestPriceFetchedAt, $observation['fetched_at'] ?? null);
 
             return [$holding->id => $price];
         });

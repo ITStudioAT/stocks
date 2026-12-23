@@ -288,7 +288,7 @@ class StockPreviousCloseResolver
     private function centralObservations(array $history): Collection
     {
         return collect($history)->map(fn (array $row) => (new StockRealtimePrice)->newFromBuilder([
-            'price' => $row['price'], 'as_of' => $row['as_of'], 'observed_at' => $row['observed_at'], 'source_key' => $row['source_key'], 'currency' => $row['currency'],
+            'price' => $row['price'], 'as_of' => $row['as_of'], 'observed_at' => $row['observed_at'], 'fetched_at' => $row['fetched_at'], 'source_key' => $row['source_key'], 'currency' => $row['currency'],
             'trading_date' => $row['trading_date'], 'adjustment_basis' => $row['adjustment_basis'], 'interval_code' => $row['interval_code'],
             'record_kind' => $row['record_kind'], 'validation_status' => 'valid']))->values();
     }

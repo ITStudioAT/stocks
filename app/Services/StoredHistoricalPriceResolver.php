@@ -54,7 +54,7 @@ class StoredHistoricalPriceResolver
             if (! $candle) {
                 $query->where(fn ($query) => $query->whereNull('validation_status')->orWhereNotIn('validation_status', ['invalid', 'rejected']));
             }
-            $columns = ['id', $identity, 'currency', 'source_key', 'source_name', 'as_of', $value];
+            $columns = ['id', $identity, 'currency', 'source_key', 'source_name', 'as_of', $value, $candle ? 'updated_at' : 'fetched_at'];
             if ($canonical) {
                 $columns = [...$columns, 'close', 'price_type'];
             }
@@ -71,7 +71,8 @@ class StoredHistoricalPriceResolver
                     $day = $asOf->copy()->setTimezone($this->timezone($holding))->toDateString();
                     $isClose = $canonical && $record->source_key === 'eodhd_eod' && $record->price_type === 'historical_eod';
                     $price = $isClose ? $record->close : $record->{$value};
-                    $this->remember($prices, $holding, $day, $price, $asOf, MarketDataProvenance::forRecord($record), $isClose);
+                    $fetchedAt = $candle ? $record->updated_at?->utc()->toDateTimeString() : $record->getRawOriginal('fetched_at');
+                    $this->remember($prices, $holding, $day, $price, $asOf, MarketDataProvenance::forRecord($record), $isClose, $fetchedAt);
                 }
             }
         }
@@ -81,20 +82,23 @@ class StoredHistoricalPriceResolver
             ->whereBetween('trading_date', [$from->toDateString(), $until->toDateString()])
             ->where(fn ($query) => $query->whereNull('raw_payload->quarantined')->orWhere('raw_payload->quarantined', false))
             ->orderBy('id');
-        foreach ($daily->select(['id', 'stock_holding_id', 'trading_date', 'close', 'currency', 'source_key', 'source_name'])->cursor() as $record) {
+        foreach ($daily->select(['id', 'stock_holding_id', 'trading_date', 'close', 'currency', 'source_key', 'source_name', 'updated_at'])->cursor() as $record) {
             $holding = $byId->get($record->stock_holding_id);
             if ($holding === null || $record->currency !== $holding->currency) {
                 continue;
             }
             $day = $record->trading_date->toDateString();
-            $this->remember($prices, $holding, $day, $record->close, Carbon::parse($day)->endOfDay()->utc(), MarketDataProvenance::forRecord($record), true);
+            $this->remember(
+                $prices, $holding, $day, $record->close, Carbon::parse($day)->endOfDay()->utc(),
+                MarketDataProvenance::forRecord($record), true, $record->updated_at?->utc()->toDateTimeString(),
+            );
         }
         foreach ($holdings as $holding) {
             $holding->setRelation('readHistoricalMarketPrices', collect($prices[$holding->id] ?? []));
         }
     }
 
-    /** @return array{price: string, source_markers: array<int, string>, as_of: string, is_close: bool}|null */
+    /** @return array{price: string, source_markers: array<int, string>, as_of: string, is_close: bool, fetched_at: ?string}|null */
     public function at(StockHolding $holding, Carbon $cutoff): ?array
     {
         $price = $holding->readHistoricalMarketPrices->get($this->tradingDate($holding, $cutoff));
@@ -131,12 +135,12 @@ class StoredHistoricalPriceResolver
     }
 
     /** @param array<int, array<string, array<string, mixed>>> $prices @param array<int, string> $markers */
-    private function remember(array &$prices, StockHolding $holding, string $day, ?string $price, Carbon $asOf, array $markers, bool $isClose): void
+    private function remember(array &$prices, StockHolding $holding, string $day, ?string $price, Carbon $asOf, array $markers, bool $isClose, ?string $fetchedAt): void
     {
         if (! is_numeric($price) || (float) $price <= 0) {
             return;
         }
-        $candidate = ['price' => $price, 'source_markers' => $markers, 'as_of' => $asOf->toDateTimeString(), 'is_close' => $isClose];
+        $candidate = ['price' => $price, 'source_markers' => $markers, 'as_of' => $asOf->toDateTimeString(), 'is_close' => $isClose, 'fetched_at' => $fetchedAt];
         $existing = $prices[$holding->id][$day] ?? null;
         if ($existing === null || [$candidate['is_close'], $candidate['as_of']] >= [$existing['is_close'], $existing['as_of']]) {
             $prices[$holding->id][$day] = $candidate;

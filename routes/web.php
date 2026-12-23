@@ -6,6 +6,7 @@ use App\Http\Controllers\AdminAuthController;
 use App\Http\Controllers\AdminCloudwaysController;
 use App\Http\Controllers\AdminCloudwaysOperationController;
 use App\Http\Controllers\AdminDashboardMarketDataTestController;
+use App\Http\Controllers\AdminDashboardPreciousMetalsController;
 use App\Http\Controllers\AdminDashboardVersionController;
 use App\Http\Controllers\AdminDataController;
 use App\Http\Controllers\AdminDepotController;
@@ -106,6 +107,7 @@ Route::middleware(['auth', 'auth.session', 'role:admin|super_admin'])->group(fun
         ->name('admin.menu');
     Route::get('/admin/me', [AdminAuthController::class, 'me'])->name('admin.me');
     Route::get('/admin/dashboard/version', [AdminDashboardVersionController::class, 'show'])->name('admin.dashboard.version.show');
+    Route::get('/admin/dashboard/precious-metals', [AdminDashboardPreciousMetalsController::class, 'show'])->name('admin.dashboard.preciousMetals.show');
     Route::get('/admin/dashboard/performance', [AdminDepotTransactionController::class, 'dailyPerformance'])->name('admin.dashboard.performance.show');
     Route::post('/admin/dashboard/performance/repair', [AdminDepotTransactionController::class, 'repairPerformance'])
         ->middleware('throttle:admin.costly-operation')->name('admin.dashboard.performance.repair');

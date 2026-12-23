@@ -107,6 +107,7 @@ class AdminDepotTransactionController extends Controller
         $closing = [
             'balance' => $stockBalance === null ? null : (float) $depot->account_balance + $stockBalance,
             'source_markers' => $this->currentHoldingSources($depotHoldings),
+            'latest_price_fetched_at' => $stockBalance === null ? null : collect($depotHoldings)->max('latest_price_fetched_at'),
         ];
 
         return [
@@ -372,7 +373,7 @@ class AdminDepotTransactionController extends Controller
         ];
     }
 
-    /** @return list<array{id: int, position_pieces: string, latest_price: ?string, latest_price_source_markers: list<string>}> */
+    /** @return list<array{id: int, position_pieces: string, latest_price: ?string, latest_price_source_markers: list<string>, latest_price_fetched_at: ?string}> */
     private function dashboardHoldings(Depot $depot): array
     {
         $positions = $depot->transactions()
@@ -400,8 +401,20 @@ class AdminDepotTransactionController extends Controller
                 'position_pieces' => $positions->get($holding->id),
                 'latest_price' => $price,
                 'latest_price_source_markers' => $this->latestHoldingPriceSources($holding, $storedPrice, $price),
+                'latest_price_fetched_at' => $price === null ? null : $this->dashboardPriceFetchedAt($holding, $storedPrice),
             ];
         })->all();
+    }
+
+    private function dashboardPriceFetchedAt(StockHolding $holding, StockPrice|StockRealtimePrice|StockHoldingIntradayCandle|null $record): ?string
+    {
+        if ($record instanceof StockHoldingIntradayCandle) {
+            return $record->updated_at?->utc()->toDateTimeString();
+        }
+
+        return $record === null
+            ? $holding->getRawOriginal('latest_price_fetched_at')
+            : $record->getRawOriginal('fetched_at');
     }
 
     /**
@@ -964,9 +977,9 @@ class AdminDepotTransactionController extends Controller
     }
 
     /**
-     * @param  array<int, array{id: int, symbol: ?string, name: ?string, isin: ?string, currency: ?string, latest_price: ?string, previous_day_price: ?string, previous_day_price_date: ?string, previous_day_change_percent: ?string, flatex_price: ?string, year_start_price: ?string, latest_price_fetched_at: ?string, latest_price_status: string, position_pieces: string}>  $depotHoldings
-     * @param  array{balance: ?float, source_markers: list<string>}  $closing
-     * @return array<int, array{date: string, is_live: bool, account_balance: ?string, previous_balance: ?string, change_amount: ?string, change_percent: ?string}>
+     * @param  list<array{id: int, position_pieces: string, latest_price: ?string, latest_price_source_markers: list<string>, latest_price_fetched_at: ?string}>  $depotHoldings
+     * @param  array{balance: ?float, source_markers: list<string>, latest_price_fetched_at: ?string}  $closing
+     * @return array<int, array{date: string, is_live: bool, latest_price_fetched_at: ?string, account_balance: ?string, previous_balance: ?string, change_amount: ?string, change_percent: ?string}>
      */
     private function dailyPerformancePayloads(Depot $depot, array $depotHoldings, array $closing): array
     {
@@ -992,7 +1005,7 @@ class AdminDepotTransactionController extends Controller
         $balances = $balanceDates->mapWithKeys(fn (string $date): array => [
             $date => $isLivePerformanceDate && $date === $latestPerformanceDate
                 ? $closing
-                : $this->performanceSnapshots->closingBalance($depot, Carbon::parse($date)),
+                : $this->performanceSnapshots->closingBalance($depot, Carbon::parse($date), requirePriceFetchTime: $date >= $performanceDates->first()),
         ]);
 
         return $performanceDates
@@ -1001,6 +1014,7 @@ class AdminDepotTransactionController extends Controller
                     return [
                         'date' => $date,
                         'is_live' => false,
+                        'latest_price_fetched_at' => null,
                         'account_balance' => null,
                         'previous_balance' => null,
                         'change_amount' => null,
@@ -1012,6 +1026,7 @@ class AdminDepotTransactionController extends Controller
 
                 $previousDate = Carbon::parse($date)->subDay()->toDateString();
                 $accountBalance = $balances->get($date)['balance'] ?? null;
+                $fetchedAt = $balances->get($date)['latest_price_fetched_at'] ?? null;
                 $previousBalance = $balances->get($previousDate)['balance'] ?? null;
                 $accountSources = $balances->get($date)['source_markers'] ?? [];
                 $previousSources = $balances->get($previousDate)['source_markers'] ?? [];
@@ -1025,6 +1040,7 @@ class AdminDepotTransactionController extends Controller
                 return [
                     'date' => $date,
                     'is_live' => $isLivePerformanceDate && $date === $latestPerformanceDate,
+                    'latest_price_fetched_at' => $fetchedAt === null ? null : Carbon::parse($fetchedAt, 'UTC')->toIso8601String(),
                     'account_balance' => $this->decimal($accountBalance, 2),
                     'previous_balance' => $this->decimal($previousBalance, 2),
                     'account_balance_source_markers' => $accountSources,

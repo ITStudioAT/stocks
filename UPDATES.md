@@ -1,3 +1,10 @@
+## 2.0.7
+
+### Dashboard
+
+- Unterhalb der Depotentwicklung stehen die Spotpreise für Gold und Silber in Euro je Feinunze. Die Karte nennt die Kursquelle und kennzeichnet zuletzt verfügbare Kurse bei einem Ausfall.
+- Die Tageskarten der Depotentwicklung zeigen den letzten dokumentierten Abruf der verwendeten Kurse, sofern eine Abfragezeit vorliegt.
+
 ## 2.0.6
 
 ### Depot
