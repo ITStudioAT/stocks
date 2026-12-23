@@ -6570,10 +6570,14 @@ describe('DashboardPreciousMetals', () => {
         expect(gold.get('h3').text()).toBe('Goldpreis');
         expect(silver.get('h3').text()).toBe('Silberpreis');
 
-        expect(gold.get('.precious-metal-price').text()).toBe('4.123,46\u00A0€');
+        expect(gold.get('.precious-metal-price').text()).toBe('4.123,46\u00A0EUR');
         expect(gold.get('.precious-metal-price').classes()).toContain('tabular-nums');
-        expect(silver.get('.precious-metal-price').text()).toBe('38,50\u00A0€');
+        expect(gold.get('.precious-metal-price').classes()).toContain('font-weight-bold');
+        expect(gold.get('.precious-metal-price').classes()).toContain('text-alternative-asset-value');
+        expect(silver.get('.precious-metal-price').text()).toBe('38,50\u00A0EUR');
         expect(silver.get('.precious-metal-price').classes()).toContain('tabular-nums');
+        expect(silver.get('.precious-metal-price').classes()).toContain('font-weight-bold');
+        expect(silver.get('.precious-metal-price').classes()).toContain('text-alternative-asset-value');
 
         const goldTime = gold.get('time');
         expect(goldTime.attributes('datetime')).toBe('2026-01-15T12:30:00Z');
@@ -6595,7 +6599,7 @@ describe('DashboardPreciousMetals', () => {
         const gold = wrapper.get('[data-testid="precious-metal-XAU"]');
         const silver = wrapper.get('[data-testid="precious-metal-XAG"]');
 
-        expect(gold.get('.precious-metal-price').text()).toBe('4.100,00\u00A0€');
+        expect(gold.get('.precious-metal-price').text()).toBe('4.100,00\u00A0EUR');
         expect(gold.text()).toContain('Zuletzt verfügbarer Kurs');
         expect(silver.text()).toContain('Derzeit nicht verfügbar');
         expect(silver.text()).not.toContain('Zuletzt verfügbarer Kurs');
@@ -6621,13 +6625,13 @@ describe('DashboardPreciousMetals', () => {
         const wrapper = mountMetals({ quotes, loading: false, error: '' });
 
         await wrapper.setProps({ loading: true });
-        expect(wrapper.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.123,46\u00A0€');
+        expect(wrapper.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.123,46\u00A0EUR');
         expect(wrapper.text()).not.toContain('Zuletzt verfügbarer Kurs');
         expect(wrapper.text()).not.toContain('Derzeit nicht verfügbar');
 
         await wrapper.setProps({ loading: false, error: 'Netzwerkfehler' });
         const gold = wrapper.get('[data-testid="precious-metal-XAU"]');
-        expect(gold.get('.precious-metal-price').text()).toBe('4.123,46\u00A0€');
+        expect(gold.get('.precious-metal-price').text()).toBe('4.123,46\u00A0EUR');
         expect(gold.get('time').text()).toBe('15.01.2026, 13:30 MEZ');
         expect(gold.text()).toContain('Zuletzt verfügbarer Kurs');
         expect(wrapper.get('[data-testid="precious-metal-XAG"]').text()).toContain('Zuletzt verfügbarer Kurs');
@@ -6676,7 +6680,7 @@ describe('DashboardPreciousMetals', () => {
         const assetsGrid = wrapper.get('.dashboard-assets-grid');
         expect(performanceSection.nextElementSibling).toBe(assetsGrid.element);
         expect(assetsGrid.get('.dashboard-precious-metals-card').element).toBe(metalsCard.element);
-        expect(metalsCard.get('[data-testid="precious-metal-XAU"]').text()).toContain('4.123,46\u00A0€');
+        expect(metalsCard.get('[data-testid="precious-metal-XAU"]').text()).toContain('4.123,46\u00A0EUR');
 
         let resolveReload;
         pendingReload = new Promise((resolve) => {
@@ -6686,7 +6690,7 @@ describe('DashboardPreciousMetals', () => {
         await flushPromises();
 
         expect(preciousMetalsCalls).toBe(2);
-        expect(wrapper.get('.dashboard-precious-metals-card').text()).toContain('4.123,46\u00A0€');
+        expect(wrapper.get('.dashboard-precious-metals-card').text()).toContain('4.123,46\u00A0EUR');
         expect(wrapper.get('.dashboard-precious-metals-card').text()).not.toContain('Derzeit nicht verfügbar');
 
         await wrapper.get('[aria-label="Reload dashboard data"]').trigger('click');
@@ -6699,13 +6703,13 @@ describe('DashboardPreciousMetals', () => {
         pendingReload = null;
         await flushPromises();
         expect(wrapper.get('.dashboard-precious-metals-card').get('[data-testid="precious-metal-XAU"]').text())
-            .toContain('4.200,10\u00A0€');
+            .toContain('4.200,10\u00A0EUR');
 
         failNextReload = true;
         await wrapper.get('[aria-label="Reload dashboard data"]').trigger('click');
         await flushPromises();
         const reloadedCard = wrapper.get('.dashboard-precious-metals-card');
-        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.200,10\u00A0€');
+        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.200,10\u00A0EUR');
         expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').text()).toContain('Zuletzt verfügbarer Kurs');
         expect(reloadedCard.text()).toContain('Aktualisierung fehlgeschlagen.');
         expect(wrapper.get('[aria-label="Programmversion"]').text()).toContain('Aktuelle Version');
@@ -6717,7 +6721,7 @@ describe('DashboardPreciousMetals', () => {
         await flushPromises();
 
         expect(preciousMetalsCalls).toBe(4);
-        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.200,10\u00A0€');
+        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.200,10\u00A0EUR');
         expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').text()).toContain('Zuletzt verfügbarer Kurs');
         expect(reloadedCard.text()).toContain('Aktualisierung fehlgeschlagen.');
         expect(reloadedCard.text()).not.toContain('Derzeit nicht verfügbar');
@@ -6728,7 +6732,7 @@ describe('DashboardPreciousMetals', () => {
         pendingReload = null;
         await flushPromises();
 
-        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.310,75\u00A0€');
+        expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').get('.precious-metal-price').text()).toBe('4.310,75\u00A0EUR');
         expect(reloadedCard.get('[data-testid="precious-metal-XAU"]').text()).not.toContain('Zuletzt verfügbarer Kurs');
         expect(reloadedCard.text()).not.toContain('Aktualisierung fehlgeschlagen.');
         expect(reloadedCard.get('[data-testid="precious-metal-XAG"]').text()).not.toContain('Zuletzt verfügbarer Kurs');

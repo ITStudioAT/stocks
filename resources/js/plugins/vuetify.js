@@ -29,6 +29,7 @@ export function createStocksVuetify() {
                         primary: '#245c4f',
                         secondary: '#31425f',
                         accent: '#c57b37',
+                        'alternative-asset-value': '#6443a6',
                         premium: '#8f6a2f',
                         error: '#b3261e',
                         info: '#2f6f9f',

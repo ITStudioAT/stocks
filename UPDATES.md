@@ -1,3 +1,9 @@
+## 2.0.9
+
+### Dashboard
+
+- Die Beträge für Gold, Silber und Bitstamp erscheinen fett und violett. Die Währung wird als EUR angezeigt.
+
 ## 2.0.8
 
 ### Dashboard

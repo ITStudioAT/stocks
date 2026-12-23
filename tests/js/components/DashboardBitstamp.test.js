@@ -122,8 +122,10 @@ describe('DashboardBitstamp', () => {
         expect(wrapper.find('button').exists()).toBe(false);
         expect(wrapper.find('.v-icon').exists()).toBe(false);
 
-        expect(wrapper.get('.bitstamp-price').text()).toBe('123,45\u00A0€');
+        expect(wrapper.get('.bitstamp-price').text()).toBe('123,45\u00A0EUR');
         expect(wrapper.get('.bitstamp-price').classes()).toContain('tabular-nums');
+        expect(wrapper.get('.bitstamp-price').classes()).toContain('font-weight-bold');
+        expect(wrapper.get('.bitstamp-price').classes()).toContain('text-alternative-asset-value');
         expect(wrapper.text()).toContain('Abfrage:');
         const time = wrapper.get('time');
         expect(time.attributes('datetime')).toBe('2026-12-23T12:15:30+00:00');
@@ -136,7 +138,7 @@ describe('DashboardBitstamp', () => {
             bitstamp: { value_eur: '61234.50', fetched_at: '2026-07-15T12:05:00Z' },
         });
 
-        expect(wrapper.get('.bitstamp-price').text()).toBe('61.234,50\u00A0€');
+        expect(wrapper.get('.bitstamp-price').text()).toBe('61.234,50\u00A0EUR');
         expect(wrapper.get('time').text()).toBe('15.07.2026, 14:05 MESZ');
     });
 
@@ -145,13 +147,13 @@ describe('DashboardBitstamp', () => {
             bitstamp: { value_eur: '-42.75', fetched_at: '2026-12-23T12:15:30+00:00' },
         });
 
-        expect(wrapper.get('.bitstamp-price').text()).toBe('-42,75\u00A0€');
+        expect(wrapper.get('.bitstamp-price').text()).toBe('-42,75\u00A0EUR');
         expect(wrapper.text()).not.toContain('Derzeit nicht verfügbar');
 
         await wrapper.setProps({
             bitstamp: { value_eur: '-9007199254740993.29', fetched_at: '2026-12-23T12:15:30+00:00' },
         });
-        expect(wrapper.get('.bitstamp-price').text()).toBe('-9.007.199.254.740.993,29\u00A0€');
+        expect(wrapper.get('.bitstamp-price').text()).toBe('-9.007.199.254.740.993,29\u00A0EUR');
     });
 
     it('treats 0.00 as a valid value rather than unavailable or loading', () => {
@@ -159,7 +161,7 @@ describe('DashboardBitstamp', () => {
             bitstamp: { value_eur: '0.00', fetched_at: '2026-12-23T00:00:00Z' },
         });
 
-        expect(wrapper.get('.bitstamp-price').text()).toBe('0,00\u00A0€');
+        expect(wrapper.get('.bitstamp-price').text()).toBe('0,00\u00A0EUR');
         expect(wrapper.text()).not.toContain('Derzeit nicht verfügbar');
         expect(wrapper.text()).not.toContain('wird geladen');
         expect(wrapper.get('time').attributes('datetime')).toBe('2026-12-23T00:00:00Z');
@@ -235,15 +237,15 @@ describe('DashboardBitstamp', () => {
         expect(wrapper.text()).not.toContain('Aktualisierung fehlgeschlagen');
 
         await wrapper.setProps({ bitstamp: bitstampPayload().bitstamp, error: '', loading: false });
-        expect(wrapper.get('.bitstamp-price').text()).toBe('123,45\u00A0€');
+        expect(wrapper.get('.bitstamp-price').text()).toBe('123,45\u00A0EUR');
 
         await wrapper.setProps({ loading: true });
-        expect(wrapper.get('.bitstamp-price').text()).toBe('123,45\u00A0€');
+        expect(wrapper.get('.bitstamp-price').text()).toBe('123,45\u00A0EUR');
         expect(wrapper.get('time').attributes('datetime')).toBe('2026-12-23T12:15:30+00:00');
         expect(wrapper.getComponent({ name: 'VCard' }).attributes('aria-busy')).toBe('true');
 
         await wrapper.setProps({ loading: false, error: 'HTTP 503' });
-        expect(wrapper.get('.bitstamp-price').text()).toBe('123,45\u00A0€');
+        expect(wrapper.get('.bitstamp-price').text()).toBe('123,45\u00A0EUR');
         expect(wrapper.get('time').text()).toBe('23.12.2026, 13:15 MEZ');
         expect(wrapper.get('.bitstamp-error-note').text()).toContain('Aktualisierung fehlgeschlagen');
         expect(wrapper.get('.bitstamp-error-note').text()).toContain('letzte verfügbare Stand');
@@ -253,7 +255,7 @@ describe('DashboardBitstamp', () => {
             bitstamp: { value_eur: '250.00', fetched_at: '2026-12-23T13:00:00+00:00' },
             error: '',
         });
-        expect(wrapper.get('.bitstamp-price').text()).toBe('250,00\u00A0€');
+        expect(wrapper.get('.bitstamp-price').text()).toBe('250,00\u00A0EUR');
         expect(wrapper.get('time').text()).toBe('23.12.2026, 14:00 MEZ');
         expect(wrapper.find('.bitstamp-error-note').exists()).toBe(false);
     });
@@ -305,7 +307,7 @@ describe('DashboardBitstamp App integration', () => {
         expect(bitstampCalls).toBe(1);
         expect(fetchMock.mock.calls.filter(([path]) => path === '/admin/dashboard/bitstamp')).toHaveLength(1);
         expect(fetchMock.mock.calls.filter(([path]) => path === '/admin/dashboard/precious-metals')).toHaveLength(1);
-        expect(wrapper.get('.dashboard-precious-metals-card').text()).toContain('4.123,46\u00A0€');
+        expect(wrapper.get('.dashboard-precious-metals-card').text()).toContain('4.123,46\u00A0EUR');
         expect(wrapper.get('[aria-label="Programmversion"]').text()).toContain('Aktuelle Version');
         const loadingBitstampCard = wrapper.get('.dashboard-bitstamp-card');
         expect(loadingBitstampCard.text()).toContain('Bitstamp-Wert wird geladen …');
@@ -315,7 +317,7 @@ describe('DashboardBitstamp App integration', () => {
         await flushPromises();
 
         const loadedBitstampCard = wrapper.get('.dashboard-bitstamp-card');
-        expect(loadedBitstampCard.get('.bitstamp-price').text()).toBe('98.765,43\u00A0€');
+        expect(loadedBitstampCard.get('.bitstamp-price').text()).toBe('98.765,43\u00A0EUR');
         expect(loadedBitstampCard.text()).toContain('Gesamtwert von Haupt- und Unterkonto');
         expect(loadedBitstampCard.text()).not.toContain('Bitcoin');
         expect(loadedBitstampCard.attributes('aria-busy')).toBe('false');
@@ -333,7 +335,7 @@ describe('DashboardBitstamp App integration', () => {
         expect(bitstampCard.text()).not.toContain('0,00');
         expect(bitstampCard.find('.bitstamp-price').exists()).toBe(false);
         expect(bitstampCard.find('time').exists()).toBe(false);
-        expect(wrapper.get('.dashboard-precious-metals-card').text()).toContain('4.123,46\u00A0€');
+        expect(wrapper.get('.dashboard-precious-metals-card').text()).toContain('4.123,46\u00A0EUR');
         expect(wrapper.get('.dashboard-precious-metals-card').text()).not.toContain('Aktualisierung fehlgeschlagen');
     });
 
@@ -349,7 +351,7 @@ describe('DashboardBitstamp App integration', () => {
         const wrapper = mountApp();
         await flushPromises();
         expect(bitstampCalls).toBe(1);
-        expect(wrapper.get('.dashboard-bitstamp-card .bitstamp-price').text()).toBe('123,45\u00A0€');
+        expect(wrapper.get('.dashboard-bitstamp-card .bitstamp-price').text()).toBe('123,45\u00A0EUR');
 
         bitstampResponse = () => failedJsonResponse({ message: 'Service unavailable' }, { status: 503 });
         await wrapper.get('[aria-label="Reload dashboard data"]').trigger('click');
@@ -357,7 +359,7 @@ describe('DashboardBitstamp App integration', () => {
 
         expect(bitstampCalls).toBe(2);
         let bitstampCard = wrapper.get('.dashboard-bitstamp-card');
-        expect(bitstampCard.get('.bitstamp-price').text()).toBe('123,45\u00A0€');
+        expect(bitstampCard.get('.bitstamp-price').text()).toBe('123,45\u00A0EUR');
         expect(bitstampCard.get('time').attributes('datetime')).toBe('2026-12-23T12:15:30+00:00');
         expect(bitstampCard.text()).toContain('Aktualisierung fehlgeschlagen');
         expect(bitstampCard.text()).not.toContain('Derzeit nicht verfügbar');
@@ -374,7 +376,7 @@ describe('DashboardBitstamp App integration', () => {
             await wrapper.vm.loadDashboardBitstamp();
             await flushPromises();
             bitstampCard = wrapper.get('.dashboard-bitstamp-card');
-            expect(bitstampCard.get('.bitstamp-price').text()).toBe('123,45\u00A0€');
+            expect(bitstampCard.get('.bitstamp-price').text()).toBe('123,45\u00A0EUR');
             expect(bitstampCard.get('time').attributes('datetime')).toBe('2026-12-23T12:15:30+00:00');
             expect(bitstampCard.text()).toContain('Aktualisierung fehlgeschlagen');
             expect(bitstampCard.text()).not.toContain('unbekannt');
@@ -384,7 +386,7 @@ describe('DashboardBitstamp App integration', () => {
         await wrapper.vm.loadDashboardBitstamp();
         await flushPromises();
         bitstampCard = wrapper.get('.dashboard-bitstamp-card');
-        expect(bitstampCard.get('.bitstamp-price').text()).toBe('-42,50\u00A0€');
+        expect(bitstampCard.get('.bitstamp-price').text()).toBe('-42,50\u00A0EUR');
         expect(bitstampCard.get('time').text()).toBe('23.12.2026, 13:15 MEZ');
         expect(bitstampCard.text()).not.toContain('Aktualisierung fehlgeschlagen');
 
@@ -392,14 +394,14 @@ describe('DashboardBitstamp App integration', () => {
         await wrapper.vm.loadDashboardBitstamp();
         await flushPromises();
         bitstampCard = wrapper.get('.dashboard-bitstamp-card');
-        expect(bitstampCard.get('.bitstamp-price').text()).toBe('-42,50\u00A0€');
+        expect(bitstampCard.get('.bitstamp-price').text()).toBe('-42,50\u00A0EUR');
         expect(bitstampCard.text()).toContain('Aktualisierung fehlgeschlagen');
 
         bitstampResponse = () => jsonResponse(bitstampPayload({ value_eur: '0.00' }));
         await wrapper.get('[aria-label="Reload dashboard data"]').trigger('click');
         await flushPromises();
         bitstampCard = wrapper.get('.dashboard-bitstamp-card');
-        expect(bitstampCard.get('.bitstamp-price').text()).toBe('0,00\u00A0€');
+        expect(bitstampCard.get('.bitstamp-price').text()).toBe('0,00\u00A0EUR');
         expect(bitstampCard.text()).not.toContain('Aktualisierung fehlgeschlagen');
     });
 
@@ -431,7 +433,7 @@ describe('DashboardBitstamp App integration', () => {
             resolveReload(jsonResponse(bitstampPayload({ value_eur: '321.10' })));
             await Promise.all([firstReload, secondReload]);
             await flushPromises();
-            expect(wrapper.get('.dashboard-bitstamp-card .bitstamp-price').text()).toBe('321,10\u00A0€');
+            expect(wrapper.get('.dashboard-bitstamp-card .bitstamp-price').text()).toBe('321,10\u00A0EUR');
 
             await vi.advanceTimersByTimeAsync(120000);
             expect(bitstampCalls).toBe(2);

@@ -20,6 +20,7 @@ const props = defineProps({
 const priceFormatter = new Intl.NumberFormat('de-DE', {
     style: 'currency',
     currency: 'EUR',
+    currencyDisplay: 'code',
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
 });
@@ -69,7 +70,7 @@ const isInitialLoading = computed(() => !valueAvailable.value && (
             </div>
 
             <div v-else-if="valueAvailable" class="bitstamp-value-block">
-                <p class="bitstamp-price tabular-nums">{{ priceLabel }}</p>
+                <p class="bitstamp-price font-weight-bold tabular-nums text-alternative-asset-value">{{ priceLabel }}</p>
                 <p class="bitstamp-timestamp">
                     Abfrage:
                     <time :datetime="datetime">{{ timestampLabel }}</time>
@@ -123,9 +124,7 @@ const isInitialLoading = computed(() => !valueAvailable.value && (
 }
 
 .bitstamp-price {
-    color: rgb(var(--v-theme-on-surface));
     font-size: 1.2rem;
-    font-weight: 750;
     font-variant-numeric: tabular-nums;
     line-height: 1.25;
     margin: 0;

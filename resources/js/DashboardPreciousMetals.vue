@@ -23,6 +23,7 @@ const metalDefinitions = [
 const priceFormatter = new Intl.NumberFormat('de-DE', {
     style: 'currency',
     currency: 'EUR',
+    currencyDisplay: 'code',
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
 });
@@ -118,7 +119,7 @@ function parseTimestamp(value) {
                     <h3 class="precious-metal-label">{{ metal.label }}</h3>
 
                     <template v-if="metal.priceAvailable">
-                        <p class="precious-metal-price tabular-nums">{{ metal.priceLabel }}</p>
+                        <p class="precious-metal-price font-weight-bold tabular-nums text-alternative-asset-value">{{ metal.priceLabel }}</p>
                         <p class="precious-metal-timestamp">
                             Stand:
                             <time v-if="metal.datetime" :datetime="metal.datetime">{{ metal.timestampLabel }}</time>
@@ -223,9 +224,7 @@ function parseTimestamp(value) {
 }
 
 .precious-metal-price {
-    color: rgb(var(--v-theme-on-surface));
     font-size: 1.2rem;
-    font-weight: 750;
     line-height: 1.25;
     margin: 4px 0 0;
 }
