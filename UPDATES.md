@@ -1,3 +1,9 @@
+## 2.0.11
+
+### Sicherheit
+
+- Aktualisiert die betroffenen Composer- und npm-Abhängigkeiten auf Versionen ohne die gemeldeten Auditfunde. Die Auditprüfungen bleiben aktiv.
+
 ## 2.0.10
 
 ### Projekt
